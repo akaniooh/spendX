@@ -16,6 +16,12 @@ import { createNearSignatureVerifier, verifyEvmSignature, verifySolanaSignature 
 import { CatalogCache } from './catalog.ts';
 import { IconCache, iconsRoute } from './icons.ts';
 import { PriceHistoryCache, priceHistoryRoute } from './price-history.ts';
+import { MarketIntelligence, marketRoute } from './market-intelligence.ts';
+import { RouteIntelligence, routesRoute } from './route-intelligence.ts';
+import { InvoiceService } from './invoices.ts';
+import { invoiceRoutes } from './invoice-routes.ts';
+import { MemoryInvoiceRepository } from './repo-invoices-memory.ts';
+import { SupabaseInvoiceRepository } from './repo-invoices-supabase.ts';
 import { RatesCache, ratesRoute } from './rates.ts';
 import { loadConfig } from './config.ts';
 import { MemoryRepository } from './repo-memory.ts';
@@ -59,9 +65,15 @@ const service = new PaymentService({
 const assistant = cfg.assistant ? createAssistant({ ...cfg.assistant, catalog }) : undefined;
 if (cfg.assistant) console.log(`Assistant on: ${cfg.assistant.provider}, model "${cfg.assistant.model}"${cfg.assistant.baseUrl ? `, ${cfg.assistant.baseUrl}` : ''}`);
 if (cfg.assistant?.fallback) console.log(`Assistant fallback: ${cfg.assistant.fallback.provider}, model "${cfg.assistant.fallback.model}"`);
+// Collaborative invoices share the payment engine: every contribution is an ordinary payment request, tracked by the same reconciler.
+const db = cfg.repository === 'memory' ? undefined : createClient(cfg.supabaseUrl!, cfg.supabaseServiceKey!, { auth: { persistSession: false } });
+const invoiceRepo = db ? new SupabaseInvoiceRepository(db) : new MemoryInvoiceRepository();
+const market = new MarketIntelligence({ apiKey: cfg.coingeckoApiKey, baseUrl: cfg.coingeckoBaseUrl, log: (m, e) => console.warn(m, e) });
+const invoiceService = new InvoiceService({ invoices: invoiceRepo, repo, service, catalog, market, linkExpiryMinutes: cfg.linkExpiryMinutes, log: (m, e) => console.warn(m, e) });
+const authDeps = { secret: cfg.sessionSecret, origin: cfg.publicOrigin, verifiers: { svm: verifySolanaSignature, evm: verifyEvmSignature, near: createNearSignatureVerifier({ rpcUrl: rpcUrlFor('near') ?? 'https://free.rpc.fastnear.com' }) } };
 const routes = buildRoutes({
-  service, repo, catalog, assistant, alerts,
-  auth: { secret: cfg.sessionSecret, origin: cfg.publicOrigin, verifiers: { svm: verifySolanaSignature, evm: verifyEvmSignature, near: createNearSignatureVerifier({ rpcUrl: rpcUrlFor('near') ?? 'https://free.rpc.fastnear.com' }) } },
+  service, repo, catalog, assistant, alerts, invoices: invoiceRepo,
+  auth: authDeps,
 });
 
 // The browser reads Solana through this route so the provider key in SOLANA_RPC_URL never leaves the server.
@@ -71,6 +83,10 @@ routes.push(iconsRoute(new IconCache({ apiKey: cfg.coingeckoApiKey, baseUrl: cfg
 routes.push(priceHistoryRoute(new PriceHistoryCache({ apiKey: cfg.coingeckoApiKey, baseUrl: cfg.coingeckoBaseUrl, log: (m, e) => console.warn(m, e) })));
 // USD to local-currency rates for the Local currency setting (display only).
 routes.push(ratesRoute(new RatesCache({ apiKey: cfg.coingeckoApiKey, baseUrl: cfg.coingeckoBaseUrl, log: (m, e) => console.warn(m, e) })));
+// Portfolio Intelligence: market data (CoinGecko, key stays here) and live dry-quote route checks (no funds move, nothing is stored).
+routes.push(marketRoute(market));
+routes.push(...invoiceRoutes({ invoices: invoiceService, auth: authDeps, log: (m, e) => console.error(m, e) }));
+routes.push(routesRoute(new RouteIntelligence({ service, catalog })));
 routes.push(solanaRpcProxyRoute({ rpcUrl: cfg.solanaRpcUrl, log: (m) => console.warn(m) }));
 
 const app = express();

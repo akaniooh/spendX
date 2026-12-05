@@ -31,6 +31,15 @@ test('token account lookups must name an owner and a mint (no program-wide scans
   assert.equal(checkRpcCall(call('getTokenAccountsByOwner', ['owner'])).ok, false);
 });
 
+test('wallet discovery may list the owner\'s classic SPL accounts, and only the classic token program', () => {
+  const classic = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+  const t2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+  assert.equal(checkRpcCall(call('getTokenAccountsByOwner', ['owner', { programId: classic }, { encoding: 'jsonParsed' }])).ok, true);
+  assert.equal(checkRpcCall(call('getTokenAccountsByOwner', ['owner', { programId: t2022 }])).ok, false, 'Token-2022 and any other program are refused');
+  assert.equal(checkRpcCall(call('getTokenAccountsByOwner', ['owner', { programId: classic, mint: 'M' }])).ok, false, 'one filter at a time');
+  assert.equal(checkRpcCall(call('getProgramAccounts', [classic])).ok, false, 'program-wide scans stay refused');
+});
+
 test('allowed calls are forwarded to the keyed endpoint, rebuilt from checked fields only', async () => {
   const seen: { url: string; body: any }[] = [];
   const f = (async (url: string, init: { body: string }) => {

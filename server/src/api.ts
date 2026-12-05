@@ -37,6 +37,8 @@ export interface ApiDeps {
   catalog: { get(): Promise<Token[]> };
   /** present only when an AI provider key is configured */
   assistant?: Assistant;
+  /** present when collaborative invoices are on: their per-contribution payment requests stay out of the plain payment-link list */
+  invoices?: { contributionRequestIds(merchantAddress: string): Promise<Set<string>> };
   /** present when an email provider is configured (merchant alerts) */
   alerts?: AlertService;
   now?: () => number;
@@ -69,7 +71,8 @@ export function requestView(r: PaymentRequest, status: PaymentRequest['status'] 
   };
 }
 
-export function attemptView(a: Attempt) {
+/** `destBlockchain` lets us build a destination link ourselves when 1Click lists a transaction without a usable explorer URL. */
+export function attemptView(a: Attempt, destBlockchain?: string) {
   return {
     id: a.id,
     state: a.state,
@@ -88,7 +91,7 @@ export function attemptView(a: Attempt) {
     },
     // Links are re-checked on the way out, so a bad value saved before this check existed is never shown either.
     source: a.sourceTxHash ? { txHash: a.sourceTxHash, explorerUrl: safeExplorerUrl(a.sourceTxUrl) ?? txUrl(a.originBlockchain, a.sourceTxHash) } : null,
-    destination: { txs: a.destTxs.map((t) => ({ hash: t.hash, explorerUrl: safeExplorerUrl(t.explorerUrl) ?? '' })) },
+    destination: { txs: a.destTxs.map((t) => ({ hash: t.hash, explorerUrl: safeExplorerUrl(t.explorerUrl) ?? (destBlockchain ? txUrl(destBlockchain, t.hash) : null) ?? '' })) },
     // 'verified' = SpendX checked the destination chain itself. 'reported' = NEAR Intents' report plus tx links only.
     delivery: a.state === 'destination_confirmed' ? a.verification : null,
     near: { txHashes: a.nearTxHashes, intentHashes: a.intentHashes },
@@ -280,11 +283,12 @@ export function buildRoutes(d: ApiDeps): Route[] {
       method: 'GET', path: '/api/merchant/requests',
       handler: safe(async (req) => {
         const s = requireSession(d.auth, req.headers.authorization);
-        const reqs = (await d.repo.listRequestsByMerchant(s.address)).filter((r) => r.kind === 'payment').sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const hidden = d.invoices ? await d.invoices.contributionRequestIds(s.address) : new Set<string>();
+        const reqs = (await d.repo.listRequestsByMerchant(s.address)).filter((r) => r.kind === 'payment' && !hidden.has(r.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         const rows = await Promise.all(reqs.map(async (r) => {
           const attempts = (await d.repo.listAttempts(r.id)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
           const latest = attempts[0];
-          return { request: await view(r), latestAttempt: latest ? attemptView(latest) : null };
+          return { request: await view(r), latestAttempt: latest ? attemptView(latest, r.destBlockchain) : null };
         }));
         const pending = rows.filter((x) => x.latestAttempt && !x.latestAttempt.terminal).length;
         return ok({
@@ -302,7 +306,7 @@ export function buildRoutes(d: ApiDeps): Route[] {
         const attempts = await d.repo.listAttemptsByPayer(s.address, ACTIVITY_LIMIT);
         const items = await Promise.all(attempts.map(async (a) => {
           const r = await d.repo.getRequestById(a.requestId);
-          return { createdAt: a.createdAt, attempt: attemptView(a), request: r ? await view(r) : null };
+          return { createdAt: a.createdAt, attempt: attemptView(a, r?.destBlockchain), request: r ? await view(r) : null };
         }));
         return ok({ items });
       }),
@@ -360,7 +364,7 @@ export function buildRoutes(d: ApiDeps): Route[] {
           a = await d.service.refresh(id);
         }
         const r = await d.repo.getRequestById(a.requestId);
-        return ok({ attempt: attemptView(a), request: r ? await view(r) : null });
+        return ok({ attempt: attemptView(a, r?.destBlockchain), request: r ? await view(r) : null });
       }),
     },
     { method: 'POST', path: '/api/attempts/:id/signing', handler: safe(async (req) => ok(attemptView(await d.service.markSigning(req.params.id)))) },

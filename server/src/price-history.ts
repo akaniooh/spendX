@@ -39,6 +39,8 @@ export class PriceHistoryCache {
   private o: Required<Omit<PriceHistoryOptions, 'apiKey'>> & { apiKey?: string };
   private bySymbol = new Map<string, { at: number; series: number[] | null }>();
   private nextTryAt = 0;
+  /** why the last CoinGecko request failed (null after a good one), so the page can say so instead of loading forever */
+  lastError: string | null = null;
 
   constructor(o: PriceHistoryOptions = {}) {
     this.o = {
@@ -64,12 +66,15 @@ export class PriceHistoryCache {
         if (this.o.apiKey) headers[this.o.baseUrl.includes('pro-api') ? 'x-cg-pro-api-key' : 'x-cg-demo-api-key'] = this.o.apiKey;
         const url = `${this.o.baseUrl}/coins/markets?vs_currency=usd&symbols=${encodeURIComponent(stale.join(',').toLowerCase())}&order=market_cap_desc&per_page=250&page=1&sparkline=true`;
         const res = await this.o.fetchFn(url, { headers, signal: AbortSignal.timeout(15_000) });
-        if (!res.ok) throw new Error(`CoinGecko answered ${res.status}`);
+        if (!res.ok) throw new Error(res.status === 429 ? 'CoinGecko rate limit reached (429)' : res.status === 401 || res.status === 403 || res.status === 400 ? `CoinGecko rejected the request (${res.status}). Check COINGECKO_API_KEY and COINGECKO_BASE_URL: a demo key uses api.coingecko.com, a Pro key uses pro-api.coingecko.com` : `CoinGecko answered ${res.status}`);
         const found = pickSeries((await res.json()) as Market[], stale);
+        this.lastError = null;
         for (const s of stale) this.bySymbol.set(s, { at: t, series: found[s] ?? null });
         if (this.bySymbol.size > 500) for (const k of [...this.bySymbol.keys()].slice(0, this.bySymbol.size - 500)) this.bySymbol.delete(k);
       } catch (e) {
-        this.nextTryAt = t + Math.max(this.o.minGapMs, 2 * 60_000);
+        this.lastError = e instanceof Error ? e.message : 'CoinGecko could not be reached';
+        // A rate limit needs a real pause; anything else is retried soon, so one hiccup never blanks the chart for minutes.
+        this.nextTryAt = t + Math.max(this.o.minGapMs, /429/.test(this.lastError) ? 60_000 : 20_000);
         this.o.log('Price history from CoinGecko failed; serving what is cached', e);
       }
     }
@@ -79,7 +84,7 @@ export class PriceHistoryCache {
   }
 }
 
-export function priceHistoryRoute(cache: Pick<PriceHistoryCache, 'get'>): Route {
+export function priceHistoryRoute(cache: Pick<PriceHistoryCache, 'get'> & { lastError?: string | null }): Route {
   return {
     method: 'POST',
     path: '/api/price-history',
@@ -88,7 +93,8 @@ export function priceHistoryRoute(cache: Pick<PriceHistoryCache, 'get'>): Route 
       if (!Array.isArray(symbols) || symbols.length === 0 || symbols.length > MAX_SYMBOLS || !symbols.every((s) => typeof s === 'string' && SYMBOL.test(s))) {
         return { status: 400, body: { error: { code: 'invalid_body', message: `Send between 1 and ${MAX_SYMBOLS} token symbols` } } };
       }
-      return { status: 200, body: { series: await cache.get(symbols as string[]) } };
+      const series = await cache.get(symbols as string[]);
+      return { status: 200, body: { series, error: Object.keys(series).length === 0 ? cache.lastError ?? null : null } };
     },
   };
 }

@@ -1,4 +1,5 @@
 import type { Route } from './api.ts';
+import { TOKEN_PROGRAM_ID } from '../../shared/src/spl.ts';
 
 // Lets the browser read Solana through THIS server, so the RPC provider's key (SOLANA_RPC_URL, e.g. a Helius URL)
 // stays on the server and never reaches the public JavaScript. It is deliberately narrow: only the read calls the
@@ -29,10 +30,14 @@ export function checkRpcCall(body: unknown): Checked {
   const params = b.params ?? [];
   if (!Array.isArray(params) || params.length > 4) return bad(400, -32602, 'Invalid params');
   if (b.method === 'getTokenAccountsByOwner') {
-    // Only "this owner's accounts for this mint": a programId filter would let a visitor trigger much heavier scans.
-    const filter = params[1] as { mint?: unknown } | undefined;
-    if (typeof params[0] !== 'string' || !filter || typeof filter !== 'object' || typeof filter.mint !== 'string') {
-      return bad(400, -32602, 'getTokenAccountsByOwner needs an owner and a mint filter');
+    // Two shapes only: "this owner's accounts for this mint" (balance and payment checks), or "this owner's accounts of the
+    // classic token program" (Portfolio discovery of every SPL token the wallet holds). Any other program id is refused, so
+    // this cannot be used to scan arbitrary programs.
+    const filter = params[1] as { mint?: unknown; programId?: unknown } | undefined;
+    const byMint = !!filter && typeof filter === 'object' && typeof filter.mint === 'string' && filter.programId === undefined;
+    const byClassicProgram = !!filter && typeof filter === 'object' && filter.programId === TOKEN_PROGRAM_ID && filter.mint === undefined;
+    if (typeof params[0] !== 'string' || !(byMint || byClassicProgram)) {
+      return bad(400, -32602, 'getTokenAccountsByOwner needs an owner and either a mint or the classic token program');
     }
   }
   return { ok: true, call: { id, method: b.method, params } };

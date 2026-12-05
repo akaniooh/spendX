@@ -63,7 +63,10 @@ export function buildIconMaps(markets: Market[], platforms: Platform[]): IconMap
 }
 
 /** Pure: only send the browser what it can use, the chains and symbols that are actually in the live catalog. */
-export function pickForCatalog(maps: IconMaps, catalog: Pick<Token, 'blockchain' | 'symbol'>[]): IconMaps {
+/** Tokens the landing page shows as examples that are not in the NEAR Intents catalog: their CoinGecko logos are sent too. */
+export const FEATURED_TOKEN_SYMBOLS = ['WIF', 'JUP'];
+
+export function pickForCatalog(maps: IconMaps, catalog: Pick<Token, 'blockchain' | 'symbol'>[], extraSymbols: string[] = []): IconMaps {
   const chains: Record<string, string> = {};
   const tokens: Record<string, string> = {};
   for (const t of catalog) {
@@ -72,6 +75,10 @@ export function pickForCatalog(maps: IconMaps, catalog: Pick<Token, 'blockchain'
     const s = t.symbol.toUpperCase();
     const u = maps.tokens[s];
     if (u) tokens[s] = u;
+  }
+  for (const sym of extraSymbols) {
+    const s = sym.toUpperCase();
+    if (maps.tokens[s]) tokens[s] = maps.tokens[s];
   }
   return { chains, tokens };
 }
@@ -147,7 +154,7 @@ export class IconCache {
   }
 }
 
-export function iconsRoute(cache: Pick<IconCache, 'get'>, catalog: { get(): Promise<Token[]> }): Route {
+export function iconsRoute(cache: Pick<IconCache, 'get'>, catalog: { get(): Promise<Token[]> }, extraSymbols: string[] = FEATURED_TOKEN_SYMBOLS): Route {
   return {
     method: 'GET',
     path: '/api/icons',
@@ -155,7 +162,7 @@ export function iconsRoute(cache: Pick<IconCache, 'get'>, catalog: { get(): Prom
       const maps = await cache.get();
       let tokens: Token[] = [];
       try { tokens = await catalog.get(); } catch { /* no catalog yet: send nothing rather than everything */ }
-      return { status: 200, body: pickForCatalog(maps, tokens) };
+      return { status: 200, body: pickForCatalog(maps, tokens, extraSymbols) };
     },
   };
 }

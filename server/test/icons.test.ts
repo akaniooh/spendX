@@ -78,3 +78,9 @@ test('route: serves catalog-filtered maps', async () => {
   assert.equal(out.status, 200);
   assert.deepEqual(Object.keys((out.body as { tokens: object }).tokens), ['SOL']);
 });
+
+test('pickForCatalog also sends logos for featured symbols that are not in the catalog', () => {
+  const m = buildIconMaps([{ id: 'dogwifcoin', symbol: 'wif', image: 'https://x/wif.png' }, { id: 'jupiter', symbol: 'jup', image: 'https://x/jup.png' }, { id: 'other', symbol: 'zzz', image: 'https://x/zzz.png' }], []);
+  const out = pickForCatalog(m, [], ['WIF', 'jup']);
+  assert.deepEqual(out.tokens, { WIF: 'https://x/wif.png', JUP: 'https://x/jup.png' });
+});

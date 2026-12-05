@@ -224,6 +224,30 @@ export class PaymentService {
     return summarize(res.quote, this.shareOf(res, fee.ourBps));
   }
 
+  /**
+   * Dry quote for "deliver exactly `amountOut` of `destAssetId` to `recipient`", with no payment request behind it. Used by the
+   * group-invoice route solver to compare what each of a contributor's assets would cost. Creates no deposit address and moves nothing.
+   */
+  async previewRoute(i: { originAssetId: string; payerAddress: string; destAssetId: string; amountOut: bigint; recipient: string }): Promise<QuotePreview> {
+    await this.resolveSource(i.originAssetId, i.payerAddress);
+    const fee = this.feeFor('payment', i.originAssetId === i.destAssetId);
+    const body = buildExactOutputQuote({
+      dry: true,
+      appFees: fee.appFees,
+      referral: fee.referral,
+      originAssetId: i.originAssetId,
+      destAssetId: i.destAssetId,
+      amountOut: i.amountOut,
+      recipient: i.recipient,
+      refundTo: i.payerAddress,
+      slippageBps: this.d.slippageBps,
+      deadlineMinutes: this.d.deadlineMinutes,
+      now: new Date(this.now()),
+    });
+    const res = await this.quoteOrThrow(body);
+    return summarize(res.quote, this.shareOf(res, fee.ourBps));
+  }
+
   /** Live quote: validates it against the request, then stores the attempt with its deposit address. */
   async createAttempt(slug: string, i: { originAssetId: string; payerAddress: string }): Promise<Attempt> {
     const req = await this.openRequest(slug);

@@ -1,5 +1,6 @@
 import type { WalletFamily } from './chains.ts';
 import type { Token, TxDetails } from './types.ts';
+import type { WalletDiscovery } from './wallet-inventory.ts';
 
 /** What the payment flow asks a wallet to do. Chain-specific details stay inside each adapter. */
 export interface DepositRequest {
@@ -24,6 +25,11 @@ export interface WalletAdapter {
   getAddress(): string | null;
   /** base units of `token` held by the connected account on its chain */
   getBalance(token: Token): Promise<bigint>;
+  /**
+   * Optional: list what the wallet holds WITHOUT a token list (read-only: no signing, no permission prompt). Only the adapters
+   * that can do this reliably implement it (Solana today); EVM and NEAR keep using the catalog scan.
+   */
+  discoverAssets?(): Promise<WalletDiscovery>;
   /** Ask the user's wallet to sign and send the deposit. Must never auto-approve. Returns the tx hash. */
   sendDeposit(req: DepositRequest): Promise<{ txHash: string }>;
   explorerTxUrl(blockchain: string, txHash: string): string | null;

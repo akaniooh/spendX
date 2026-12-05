@@ -1,0 +1,767 @@
+diff -ruN '--exclude=node_modules' /tmp/orig/README.md sx/README.md
+--- /tmp/orig/README.md	2026-11-27 16:16:11.000000000 +0000
++++ sx/README.md	2026-11-28 11:47:16.168031068 +0000
+@@ -18,6 +18,7 @@
+ 4. [Architecture](#architecture)
+ 5. [NEAR technologies used, and how](#near-technologies-used-and-how)
+ 6. [Safety design](#safety-design)
++   - [Private payments](#private-payments)
+ 7. [What works today](#what-works-today)
+ 8. [Run it locally](#run-it-locally)
+ 9. [Configuration](#configuration)
+@@ -300,6 +301,15 @@
+ | `VITE_SOLANA_RPC_URL` | Optional **key-free** Solana endpoint for the browser. Leave it unset to use the built-in `/api/solana-rpc` proxy. The build fails if the value looks like it contains a key. |
+ | `VITE_NEAR_RPC_URL` | Optional NEAR RPC override (default `https://free.rpc.fastnear.com`). |
+ 
++## Private payments
++
++A switch under **Settings → Privacy** (off by default, kept in this browser) asks 1Click for a confidential swap: the same `ORIGIN_CHAIN` to `DESTINATION_CHAIN` quote with `confidentiality: "basic"` added (NEAR Intents docs, *Confidential Swaps*). The deposit, recipient and refund types stay as they are, so nothing else in the flow changes. It applies to payments and swaps made from that browser; the dry quote behind the preview carries the same flag, so the cost and time shown are the private ones.
++
++- **Quote checks.** A private quote that comes back marked `public` (or at a level SpendX did not ask for) is rejected before any deposit address is shown, and a quote that comes back private when the switch is off is rejected too. Whether 1Click echoes the field in the signed `quoteRequest` is not proven yet, so a *missing* echo is tolerated for now (`REQUIRE_CONFIDENTIALITY_ECHO` in `shared/src/quote-validation.ts`).
++- **Changing the switch mid-payment.** A payment link with an open, unsent quote is closed and re-quoted with the new choice. A quote the wallet already signed is never cancelled.
++- **Delivery label.** If a private payment reaches `SUCCESS` on two polls in a row and 1Click lists no destination transaction, it is shown as **Delivery reported by NEAR Intents**, never **Verified on-chain**.
++- **Verify before relying on it:** `npm run privacy:check -- --pair "base:USDC>arb:USDC" --amount 100 --addr "evm=0x<any evm address>"` sends dry quotes only, shows whether the field is echoed, and measures what privacy costs. If it echoes `basic`, set `REQUIRE_CONFIDENTIALITY_ECHO = true`. Then make one small real private payment and check the explorer. I have not been able to run it against the live API from here.
++
+ ## Revenue
+ 
+ SpendX earns through 1Click's `appFees` quote parameter. It is an interface fee, the same model Uniswap's web app, Jupiter and OKX's DEX API offer integrators. It is **off until you set `FEE_RECIPIENT` and a fee**, and it is taken from the token the customer sends:
+diff -ruN '--exclude=node_modules' /tmp/orig/package.json sx/package.json
+--- /tmp/orig/package.json	2026-11-27 16:16:11.000000000 +0000
++++ sx/package.json	2026-11-28 11:47:02.492003068 +0000
+@@ -11,6 +11,7 @@
+     "test": "node --test \"shared/test/*.test.ts\" \"server/test/*.test.ts\" \"web/test/*.test.ts\"",
+     "discover": "node --env-file-if-exists=.env scripts/discover.ts",
+     "fee:check": "node --env-file-if-exists=.env scripts/fee-check.ts",
++    "privacy:check": "node --env-file-if-exists=.env scripts/privacy-check.ts",
+     "chains:check": "node --env-file-if-exists=.env scripts/chains-check.ts",
+     "fee:balance": "node --env-file-if-exists=.env scripts/intents-balance.ts",
+     "typecheck": "tsc -p .",
+diff -ruN '--exclude=node_modules' /tmp/orig/scripts/privacy-check.ts sx/scripts/privacy-check.ts
+--- /tmp/orig/scripts/privacy-check.ts	1970-01-01 00:00:00.000000000 +0000
++++ sx/scripts/privacy-check.ts	2026-11-28 11:47:02.484243313 +0000
+@@ -0,0 +1,90 @@
++// Check Private payments (1Click `confidentiality: "basic"`) against the LIVE API, using DRY quotes only.
++// SAFETY: every quote is sent with dry: true. No deposit address is created and no funds can move.
++//
++// What it answers (the points the code relies on and cannot prove offline):
++//   1. Does 1Click accept `confidentiality: "basic"` on an ordinary ORIGIN_CHAIN -> DESTINATION_CHAIN quote for this pair?
++//   2. Does the signed quote echo it back in quoteRequest? If yes, set REQUIRE_CONFIDENTIALITY_ECHO = true in
++//      shared/src/quote-validation.ts so a quote that silently dropped privacy is rejected.
++//   3. Does privacy change the price or the time estimate? (the customer sees the dry quote with the same flag, so they see it too)
++//
++// Usage:
++//   npm run privacy:check -- --pair "base:USDC>arb:USDC" --amount 100 --addr "evm=0x<any evm address>" [--input]
++//   --input   measure a swap (exact input) instead of a payment (exact output)
++import { OneClickClient, OneClickError, buildExactInputQuote, buildExactOutputQuote } from '../server/src/oneclick.ts';
++import { validateAddress } from '../shared/src/addresses.ts';
++import { toBaseUnits } from '../shared/src/amounts.ts';
++import { bpsChange } from '../shared/src/fees.ts';
++import { parsePairSpec, resolveToken } from '../shared/src/pairs.ts';
++import type { QuoteResponse } from '../shared/src/types.ts';
++
++function flag(name: string): string | undefined {
++  const a = process.argv.slice(2);
++  const i = a.indexOf(name);
++  return i >= 0 ? a[i + 1] : undefined;
++}
++const exactInput = process.argv.includes('--input');
++const slippageBps = Number(process.env.SLIPPAGE_BPS ?? 100);
++const deadlineMinutes = Number(process.env.QUOTE_DEADLINE_MINUTES ?? 10);
++
++async function main() {
++  const spec = flag('--pair');
++  if (!spec) throw new Error('Pass --pair "chain:SYM>chain:SYM" (see npm run discover -- --find USDC for real symbols).');
++  const amountHuman = flag('--amount') ?? '100';
++  const addrByFamily = Object.fromEntries((flag('--addr') ?? '').split(',').filter(Boolean).map((kv) => kv.split('=') as [string, string]));
++
++  const client = new OneClickClient({ baseUrl: process.env.ONECLICK_BASE_URL, apiKey: process.env.ONECLICK_API_KEY });
++  const tokens = await client.getTokens();
++  const p = parsePairSpec(spec);
++  if (!p) throw new Error('invalid --pair');
++  const from = resolveToken(tokens, p.from);
++  const to = resolveToken(tokens, p.to);
++  if (!from.ok) throw new Error(`source: ${from.error}`);
++  if (!to.ok) throw new Error(`destination: ${to.error}`);
++  const recipient = addrByFamily[validateAddress(to.token.blockchain, 'x').family];
++  const refundTo = addrByFamily[validateAddress(from.token.blockchain, 'x').family];
++  if (!recipient || !refundTo) throw new Error('--addr needs an address for both chain families, e.g. evm=0x...,svm=...');
++
++  const common = { dry: true as const, originAssetId: from.token.assetId, destAssetId: to.token.assetId, recipient, refundTo, slippageBps, deadlineMinutes };
++  const amount = exactInput ? toBaseUnits(amountHuman, from.token.decimals) : toBaseUnits(amountHuman, to.token.decimals);
++  const build = (confidential: boolean) => exactInput
++    ? buildExactInputQuote({ ...common, amountIn: amount, confidential })
++    : buildExactOutputQuote({ ...common, amountOut: amount, confidential });
++  const figure = (r: QuoteResponse) => BigInt(exactInput ? r.quote.amountOut : r.quote.amountIn);
++
++  console.log(`${spec}  ${exactInput ? `swap: send exactly ${amountHuman} ${from.token.symbol}` : `payment: recipient gets exactly ${amountHuman} ${to.token.symbol}`}\n`);
++
++  let pub1: QuoteResponse, priv: QuoteResponse, pub2: QuoteResponse;
++  try {
++    pub1 = await client.quote(build(false));
++    priv = await client.quote(build(true));
++    pub2 = await client.quote(build(false));
++  } catch (e) {
++    if (e instanceof OneClickError) {
++      console.log(`NO QUOTE: HTTP ${e.status}: ${e.message}`);
++      console.log('RESULT  1Click did not give a private quote for this route. With Private payments on, SpendX would show "No route" for it.');
++      return;
++    }
++    throw e;
++  }
++
++  const echoed = priv.quoteRequest.confidentiality;
++  console.log(`  sent                confidentiality: "basic"`);
++  console.log(`  echoed by 1Click    ${echoed === undefined ? 'NOT ECHOED (field absent from quoteRequest)' : JSON.stringify(echoed)}`);
++  console.log(`  public echo         ${pub1.quoteRequest.confidentiality === undefined ? 'absent (as expected)' : JSON.stringify(pub1.quoteRequest.confidentiality)}`);
++  console.log(`  signature           ${priv.signature ? 'present' : 'MISSING'}`);
++  console.log(`  types echoed        deposit ${priv.quoteRequest.depositType}, recipient ${priv.quoteRequest.recipientType}, refund ${priv.quoteRequest.refundType}  (SpendX expects ORIGIN_CHAIN / DESTINATION_CHAIN / ORIGIN_CHAIN)`);
++
++  const noise = Math.abs(bpsChange(figure(pub1), figure(pub2)));
++  const raw = bpsChange((figure(pub1) + figure(pub2)) / 2n, figure(priv));
++  const costOfPrivacy = exactInput ? -raw : raw; // payments: payer sends more; swaps: swapper receives less
++  console.log(`  market noise        ${noise.toFixed(1)} bps between the two public quotes`);
++  console.log(`  cost of privacy     ${costOfPrivacy.toFixed(1)} bps ${exactInput ? 'less received' : 'more to send'} than a public quote`);
++  console.log(`  time estimate       ${pub1.quote.timeEstimate ?? '?'}s public, ${priv.quote.timeEstimate ?? '?'}s private`);
++
++  console.log('');
++  if (echoed === 'basic') console.log('RESULT  1Click echoes "basic". Set REQUIRE_CONFIDENTIALITY_ECHO = true in shared/src/quote-validation.ts.');
++  else if (echoed === undefined) console.log('RESULT  Accepted but NOT echoed. Leave REQUIRE_CONFIDENTIALITY_ECHO = false; a dry quote cannot prove privacy was applied. Confirm with one small real private payment.');
++  else console.log(`RESULT  1Click answered with confidentiality ${JSON.stringify(echoed)}, not "basic". SpendX will reject these quotes. Do not enable Private payments for this route.`);
++}
++
++main().catch((e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });
+diff -ruN '--exclude=node_modules' /tmp/orig/server/src/api.ts sx/server/src/api.ts
+--- /tmp/orig/server/src/api.ts	2026-11-27 16:15:51.000000000 +0000
++++ sx/server/src/api.ts	2026-11-28 11:45:44.108683526 +0000
+@@ -3,6 +3,7 @@
+ import { fromBaseUnits } from '../../shared/src/amounts.ts';
+ import { STATE_LABEL, isTerminal } from '../../shared/src/status.ts';
+ import { safeExplorerUrl, txUrl } from '../../shared/src/explorers.ts';
++import { isPrivateRequest } from '../../shared/src/quote-validation.ts';
+ import type { Token } from '../../shared/src/types.ts';
+ import { SpendXError } from './domain.ts';
+ import type { Attempt, PaymentRequest, Repository } from './domain.ts';
+@@ -92,6 +93,8 @@
+     // 'verified' = SpendX checked the destination chain itself. 'reported' = NEAR Intents' report plus tx links only.
+     delivery: a.state === 'destination_confirmed' ? a.verification : null,
+     near: { txHashes: a.nearTxHashes, intentHashes: a.intentHashes },
++    /** this payment was quoted as a private (confidential) swap */
++    private: isPrivateRequest(a.quote.quoteRequest),
+     refund: a.refund ?? null,
+     updatedAt: a.updatedAt,
+   };
+@@ -112,6 +115,13 @@
+   if (typeof v !== 'string' || v.length > max) throw new SpendXError('invalid_body', `Invalid field: ${k}`);
+   return v;
+ }
++/** Optional true/false field: absent means false; anything else that is not a boolean is rejected. */
++function flag(b: Record<string, unknown>, k: string): boolean {
++  const v = b[k];
++  if (v === undefined) return false;
++  if (typeof v !== 'boolean') throw new SpendXError('invalid_body', `Invalid field: ${k}`);
++  return v;
++}
+ function family(v: string): WalletFamily {
+   if (v === 'evm' || v === 'svm' || v === 'near') return v;
+   throw new SpendXError('invalid_body', 'Unsupported wallet family');
+@@ -128,6 +138,7 @@
+     recipient: str(b, 'recipient', 200),
+     slippageBps: slip as number | undefined,
+     acknowledgeUncheckedAddress: b.acknowledgeUncheckedAddress === true,
++    confidential: flag(b, 'confidential'),
+   };
+ }
+ 
+@@ -322,7 +333,7 @@
+       handler: safe(async (req) => {
+         throttle(req);
+         const b = obj(req.body);
+-        return ok(await d.service.previewQuote(req.params.slug, { originAssetId: str(b, 'originAssetId'), payerAddress: str(b, 'payerAddress', 128) }));
++        return ok(await d.service.previewQuote(req.params.slug, { originAssetId: str(b, 'originAssetId'), payerAddress: str(b, 'payerAddress', 128), confidential: flag(b, 'confidential') }));
+       }),
+     },
+     {
+@@ -330,7 +341,7 @@
+       handler: safe(async (req) => {
+         throttle(req);
+         const b = obj(req.body);
+-        return ok(attemptView(await d.service.createAttempt(req.params.slug, { originAssetId: str(b, 'originAssetId'), payerAddress: str(b, 'payerAddress', 128) })), 201);
++        return ok(attemptView(await d.service.createAttempt(req.params.slug, { originAssetId: str(b, 'originAssetId'), payerAddress: str(b, 'payerAddress', 128), confidential: flag(b, 'confidential') })), 201);
+       }),
+     },
+     // ----- one-click swaps (public: the customer swaps their own funds to their own address) -----
+diff -ruN '--exclude=node_modules' /tmp/orig/server/src/oneclick.ts sx/server/src/oneclick.ts
+--- /tmp/orig/server/src/oneclick.ts	2026-11-27 16:15:52.000000000 +0000
++++ sx/server/src/oneclick.ts	2026-11-28 11:45:09.681420202 +0000
+@@ -100,6 +100,8 @@
+   /** SpendX's own fee (see shared/src/fees.ts); omitted entirely when there is none */
+   appFees?: AppFee[];
+   referral?: string;
++  /** Private payment: ask 1Click for a confidential swap (`confidentiality: 'basic'`). Omitted entirely when false. */
++  confidential?: boolean;
+ }
+ 
+ export interface BuildQuoteArgs extends QuoteCommon {
+@@ -131,6 +133,7 @@
+   if (a.depositMode) body.depositMode = a.depositMode;
+   if (a.appFees && a.appFees.length > 0) body.appFees = a.appFees.map((f) => ({ recipient: f.recipient, fee: f.fee }));
+   if (a.referral) body.referral = a.referral;
++  if (a.confidential) body.confidentiality = 'basic';
+   return body;
+ }
+ 
+diff -ruN '--exclude=node_modules' /tmp/orig/server/src/service.ts sx/server/src/service.ts
+--- /tmp/orig/server/src/service.ts	2026-11-27 16:15:51.000000000 +0000
++++ sx/server/src/service.ts	2026-11-28 11:45:32.275772466 +0000
+@@ -6,7 +6,7 @@
+ import type { WalletFamily } from '../../shared/src/chains.ts';
+ import { buildAppFees, feeUsdEstimate, ourShareBps } from '../../shared/src/fees.ts';
+ import type { FeeConfig } from '../../shared/src/fees.ts';
+-import { validateLiveQuote } from '../../shared/src/quote-validation.ts';
++import { isPrivateRequest, validateLiveQuote } from '../../shared/src/quote-validation.ts';
+ import { derivePaymentState, isTerminal } from '../../shared/src/status.ts';
+ import type { DestinationVerifier } from '../../shared/src/adapters.ts';
+ import type { Quote, QuoteRequestBody, QuoteResponse, Token } from '../../shared/src/types.ts';
+@@ -68,6 +68,8 @@
+   recipient: string;
+   slippageBps?: number;
+   acknowledgeUncheckedAddress?: boolean;
++  /** Private payments: request a confidential swap from 1Click */
++  confidential?: boolean;
+ }
+ 
+ export interface SwapPreview {
+@@ -195,7 +197,7 @@
+   }
+ 
+   /** Dry quote: shows the customer what the route costs. Creates no deposit address. */
+-  async previewQuote(slug: string, i: { originAssetId: string; payerAddress: string }): Promise<QuotePreview> {
++  async previewQuote(slug: string, i: { originAssetId: string; payerAddress: string; confidential?: boolean }): Promise<QuotePreview> {
+     const req = await this.openRequest(slug);
+     await this.resolveSource(i.originAssetId, i.payerAddress);
+     const fee = this.feeFor('payment', i.originAssetId === req.destAssetId);
+@@ -203,6 +205,7 @@
+       dry: true,
+       appFees: fee.appFees,
+       referral: fee.referral,
++      confidential: i.confidential,
+       originAssetId: i.originAssetId,
+       destAssetId: req.destAssetId,
+       amountOut: req.amount,
+@@ -225,7 +228,7 @@
+   }
+ 
+   /** Live quote: validates it against the request, then stores the attempt with its deposit address. */
+-  async createAttempt(slug: string, i: { originAssetId: string; payerAddress: string }): Promise<Attempt> {
++  async createAttempt(slug: string, i: { originAssetId: string; payerAddress: string; confidential?: boolean }): Promise<Attempt> {
+     const req = await this.openRequest(slug);
+     const src = await this.resolveSource(i.originAssetId, i.payerAddress);
+ 
+@@ -243,8 +246,12 @@
+       const stillOpen = (live.state === 'awaiting_payment' || live.state === 'payment_initiated') && !live.sourceTxHash;
+       if (stillOpen && Date.parse(live.quoteDeadline) <= this.now()) {
+         await this.d.repo.updateAttempt(live.id, { state: 'expired' });
+-      } else if (live.state === 'awaiting_payment' && live.payerAddress === i.payerAddress && live.originAssetId === i.originAssetId) {
+-        return live; // same customer, same choice: resume instead of creating a second deposit address
++      } else if (live.state === 'awaiting_payment' && live.payerAddress === i.payerAddress && live.originAssetId === i.originAssetId && isPrivateRequest(live.quote.quoteRequest) === !!i.confidential) {
++        return live; // same customer, same choice (including privacy): resume instead of creating a second deposit address
++      } else if (live.state === 'awaiting_payment' && !live.sourceTxHash && !live.walletSigned && live.payerAddress === i.payerAddress && live.originAssetId === i.originAssetId) {
++        // Same customer and token, but they changed Private payments since this quote. Nothing was sent to its
++        // deposit address (the wallet never signed), so close it and quote again with the privacy they want now.
++        await this.d.repo.updateAttempt(live.id, { state: 'cancelled' });
+       } else {
+         throw new SpendXError('attempt_in_progress', 'A payment for this request is already in progress', 409, { attemptId: live.id });
+       }
+@@ -264,6 +271,7 @@
+       dry: false,
+       appFees: fee.appFees,
+       referral: fee.referral,
++      confidential: i.confidential,
+       originAssetId: src.assetId,
+       destAssetId: req.destAssetId,
+       amountOut: req.amount,
+@@ -296,6 +304,7 @@
+         originBlockchain: src.blockchain,
+         refundTo: i.payerAddress,
+         appFees: fee.appFees,
++        confidential: i.confidential,
+       },
+       res,
+       this.now(),
+@@ -372,7 +381,7 @@
+     const { src, dst, amountIn, slippage } = await this.resolveSwap(i);
+     const fee = this.feeFor('swap');
+     const res = await this.quoteOrThrow(buildExactInputQuote({
+-      dry: true, appFees: fee.appFees, referral: fee.referral, originAssetId: src.assetId, destAssetId: dst.assetId, amountIn,
++      dry: true, appFees: fee.appFees, referral: fee.referral, confidential: i.confidential, originAssetId: src.assetId, destAssetId: dst.assetId, amountIn,
+       recipient: i.recipient, refundTo: i.payerAddress, slippageBps: slippage,
+       deadlineMinutes: this.d.deadlineMinutes, now: new Date(this.now()),
+     }));
+@@ -387,7 +396,7 @@
+     const { src, dst, amountIn, slippage } = await this.resolveSwap(i);
+     const fee = this.feeFor('swap');
+     const res = await this.quoteOrThrow(buildExactInputQuote({
+-      dry: false, appFees: fee.appFees, referral: fee.referral, originAssetId: src.assetId, destAssetId: dst.assetId, amountIn,
++      dry: false, appFees: fee.appFees, referral: fee.referral, confidential: i.confidential, originAssetId: src.assetId, destAssetId: dst.assetId, amountIn,
+       recipient: i.recipient, refundTo: i.payerAddress, slippageBps: slippage,
+       deadlineMinutes: this.d.deadlineMinutes, now: new Date(this.now()),
+     }));
+@@ -396,7 +405,7 @@
+     }
+     const v = validateLiveQuote(
+       { swapType: 'EXACT_INPUT', amountIn, destAssetId: dst.assetId, destBlockchain: dst.blockchain, recipient: i.recipient,
+-        originAssetId: src.assetId, originBlockchain: src.blockchain, refundTo: i.payerAddress, appFees: fee.appFees },
++        originAssetId: src.assetId, originBlockchain: src.blockchain, refundTo: i.payerAddress, appFees: fee.appFees, confidential: i.confidential },
+       res, this.now(),
+     );
+     if (!v.ok) throw new SpendXError('quote_rejected', 'The quote did not match your swap and was rejected', 502, v.reasons);
+@@ -486,6 +495,11 @@
+     const sourceTxHash = a.sourceTxHash ?? sd?.originChainTxHashes?.[0]?.hash;
+     let verification = a.verification;
+ 
++    // A private payment may not list destination transactions. 1Click said SUCCESS on two polls in a row and still shows
++    // none: stop waiting and say honestly that delivery is only REPORTED (never "verified").
++    if (status?.status === 'SUCCESS' && a.oneClickStatus === 'SUCCESS' && verification === 'pending' && destTxs.length === 0 && isPrivateRequest(a.quote.quoteRequest)) {
++      verification = 'reported';
++    }
+     if (status?.status === 'SUCCESS' && verification === 'pending' && destTxs.length > 0) {
+       const token = await this.d.catalog.findToken(req.destAssetId);
+       const verifier = this.d.verifiers?.[familyOf(req.destBlockchain)];
+diff -ruN '--exclude=node_modules' /tmp/orig/server/test/private.test.ts sx/server/test/private.test.ts
+--- /tmp/orig/server/test/private.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ sx/server/test/private.test.ts	2026-11-28 11:46:28.184473137 +0000
+@@ -0,0 +1,175 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { PaymentService } from '../src/service.ts';
++import { MemoryRepository } from '../src/repo-memory.ts';
++import { OneClickError, buildExactInputQuote, buildExactOutputQuote } from '../src/oneclick.ts';
++import { buildRoutes } from '../src/api.ts';
++import type { ApiResponse } from '../src/api.ts';
++import { isPrivateRequest, validateLiveQuote } from '../../shared/src/quote-validation.ts';
++import type { QuoteRequestBody, QuoteResponse, StatusResponse, Token } from '../../shared/src/types.ts';
++
++const USDC: Token = { assetId: 'nep141:usdc-base', decimals: 6, blockchain: 'base', symbol: 'USDC' };
++const BONK: Token = { assetId: 'nep141:bonk-sol', decimals: 5, blockchain: 'sol', symbol: 'BONK' };
++const SOL: Token = { assetId: 'nep141:sol.omft.near', decimals: 9, blockchain: 'sol', symbol: 'SOL' };
++const MERCHANT = '0x85F17Cf997934a597031b2E18a9aB6ebD4B9f6a4';
++const PAYER = 'BYPsjxa3YuZESQz1dKuBw1QSFCSpecsm8nCQhY5xbU1Z';
++const SOL_TX = '4L4g8133zYFa8WcHiEo5iZXpLWSZap1G4L4g8133zYFa8WcHiEo5iZXpLWSZap1G4L4g8133zYFa8WcHiEo5iZXp';
++const T0 = Date.parse('2026-11-28T12:00:00Z');
++
++function setup(o: { mutate?: (q: QuoteResponse) => void; status?: () => StatusResponse | 'nf' } = {}) {
++  const clock = T0;
++  const repo = new MemoryRepository();
++  const quotes: QuoteRequestBody[] = [];
++  let addr = 0;
++  const client = {
++    async quote(b: QuoteRequestBody): Promise<QuoteResponse> {
++      quotes.push(b);
++      const q: QuoteResponse = {
++        signature: 'sig',
++        quoteRequest: { ...b },
++        quote: {
++          depositAddress: b.dry ? undefined : `DEPOSIT${++addr}`, amountIn: b.swapType === 'EXACT_INPUT' ? b.amount : '5000000', amountInFormatted: '50', amountInUsd: '80.40',
++          minAmountIn: b.swapType === 'EXACT_INPUT' ? b.amount : '4950000', amountOut: b.swapType === 'EXACT_INPUT' ? '80000000' : b.amount, amountOutFormatted: '80', amountOutUsd: '80',
++          minAmountOut: b.swapType === 'EXACT_INPUT' ? '79000000' : b.amount, deadline: b.deadline, timeEstimate: 90, refundFee: '10',
++        },
++      };
++      o.mutate?.(q);
++      return q;
++    },
++    async status(): Promise<StatusResponse> {
++      const s = o.status?.() ?? 'nf';
++      if (s === 'nf') throw new OneClickError(404, 'nf', {});
++      return s;
++    },
++    async submitDeposit() {},
++  };
++  const svc = new PaymentService({
++    // eslint-disable-next-line @typescript-eslint/no-explicit-any
++    repo, client: client as any, catalog: { findToken: async (id) => [USDC, BONK, SOL].find((t) => t.assetId === id) },
++    verifyQuoteSignature: () => true, verifiers: {}, slippageBps: 100, deadlineMinutes: 10, now: () => clock,
++  });
++  return { svc, repo, quotes };
++}
++
++const common = { dry: false, originAssetId: 'o', destAssetId: 'd', recipient: 'r', refundTo: 'f', slippageBps: 100, deadlineMinutes: 10, now: new Date('2026-11-28T12:00:00Z') };
++
++test('builder: confidentiality is sent as "basic" only when Private payments is on, for payments and swaps', () => {
++  assert.equal('confidentiality' in buildExactOutputQuote({ ...common, amountOut: 1n }), false);
++  assert.equal('confidentiality' in buildExactInputQuote({ ...common, amountIn: 1n, confidential: false }), false);
++  const out = buildExactOutputQuote({ ...common, amountOut: 1n, confidential: true });
++  const inp = buildExactInputQuote({ ...common, amountIn: 1n, confidential: true });
++  assert.equal(out.confidentiality, 'basic');
++  assert.equal(inp.confidentiality, 'basic');
++  // a confidential swap between foreign chains keeps the ordinary deposit, recipient and refund types (docs: Confidential Swaps)
++  assert.equal(out.depositType, 'ORIGIN_CHAIN');
++  assert.equal(out.recipientType, 'DESTINATION_CHAIN');
++  assert.equal(out.refundType, 'ORIGIN_CHAIN');
++});
++
++test('isPrivateRequest: only basic and advanced count as private', () => {
++  assert.equal(isPrivateRequest({}), false);
++  assert.equal(isPrivateRequest({ confidentiality: 'public' }), false);
++  assert.equal(isPrivateRequest({ confidentiality: 'basic' }), true);
++  assert.equal(isPrivateRequest({ confidentiality: 'advanced' }), true);
++});
++
++test('validation: echo present and matching passes, a missing echo is tolerated, a contradicting one is rejected', () => {
++  const intent = { swapType: 'EXACT_INPUT' as const, amountIn: 10_000_000_000n, destAssetId: USDC.assetId, destBlockchain: 'base', recipient: MERCHANT, originAssetId: SOL.assetId, originBlockchain: 'sol', refundTo: PAYER };
++  const quote = (conf?: QuoteRequestBody['confidentiality']): QuoteResponse => ({
++    signature: 's',
++    quoteRequest: { dry: false, swapType: 'EXACT_INPUT', slippageTolerance: 100, originAsset: SOL.assetId, depositType: 'ORIGIN_CHAIN', destinationAsset: USDC.assetId, amount: '10000000000', refundTo: PAYER, refundType: 'ORIGIN_CHAIN', recipient: MERCHANT, recipientType: 'DESTINATION_CHAIN', deadline: '2026-11-28T12:10:00Z', ...(conf ? { confidentiality: conf } : {}) },
++    quote: { depositAddress: 'D', amountIn: '10000000000', amountInFormatted: '10', amountInUsd: '1', minAmountIn: '10000000000', amountOut: '5', amountOutFormatted: '5', amountOutUsd: '1', minAmountOut: '4', deadline: '2026-11-28T12:10:00Z', timeEstimate: 1 },
++  });
++  const priv = { ...intent, confidential: true };
++  assert.equal(validateLiveQuote(priv, quote('basic'), T0).ok, true);
++  assert.equal(validateLiveQuote(priv, quote(), T0).ok, true); // not echoed: tolerated until privacy:check proves the echo
++  const down = validateLiveQuote(priv, quote('public'), T0);
++  assert.equal(down.ok, false);
++  assert.match(down.reasons.join(' '), /not private/);
++  assert.equal(validateLiveQuote(priv, quote('advanced'), T0).ok, false); // a level we did not ask for
++  // Private payments off: a quote that came back private is not what the customer asked for
++  assert.equal(validateLiveQuote(intent, quote(), T0).ok, true);
++  assert.equal(validateLiveQuote(intent, quote('basic'), T0).ok, false);
++});
++
++test('swap: preview and live quote both carry confidentiality when asked, and the attempt remembers it', async () => {
++  const { svc, quotes } = setup();
++  const base = { originAssetId: SOL.assetId, destAssetId: USDC.assetId, amountHuman: '10', payerAddress: PAYER, recipient: MERCHANT };
++  await svc.previewSwap({ ...base, confidential: true });
++  const made = await svc.createSwap({ ...base, confidential: true });
++  assert.equal(quotes[0].confidentiality, 'basic');
++  assert.equal(quotes[1].confidentiality, 'basic');
++  assert.equal(isPrivateRequest(made.attempt.quote.quoteRequest), true);
++
++  const plain = await svc.createSwap(base);
++  assert.equal('confidentiality' in quotes[2], false);
++  assert.equal(isPrivateRequest(plain.attempt.quote.quoteRequest), false);
++});
++
++test('swap: a quote that comes back public although Private payments is on is rejected before any deposit address is shown', async () => {
++  const { svc } = setup({ mutate: (q) => { q.quoteRequest.confidentiality = 'public'; } });
++  await assert.rejects(
++    svc.createSwap({ originAssetId: SOL.assetId, destAssetId: USDC.assetId, amountHuman: '10', payerAddress: PAYER, recipient: MERCHANT, confidential: true }),
++    { code: 'quote_rejected' },
++  );
++});
++
++test('payment: same privacy resumes the open attempt; a changed privacy closes the unsent one and quotes again', async () => {
++  const { svc, repo } = setup();
++  const req = await svc.createRequest({ merchantAddress: MERCHANT, merchantFamily: 'evm', destAssetId: USDC.assetId, amountHuman: '80', recipient: MERCHANT });
++  const pay = { originAssetId: BONK.assetId, payerAddress: PAYER };
++
++  const a = await svc.createAttempt(req.slug, { ...pay, confidential: true });
++  assert.equal(isPrivateRequest(a.quote.quoteRequest), true);
++  const again = await svc.createAttempt(req.slug, { ...pay, confidential: true });
++  assert.equal(again.id, a.id); // resumed, no second deposit address
++
++  const plain = await svc.createAttempt(req.slug, pay); // the customer switched Private payments off
++  assert.notEqual(plain.id, a.id);
++  assert.equal(isPrivateRequest(plain.quote.quoteRequest), false);
++  assert.equal((await repo.getAttempt(a.id))!.state, 'cancelled');
++});
++
++test('payment: a changed privacy never cancels an attempt the wallet already signed', async () => {
++  const { svc } = setup();
++  const req = await svc.createRequest({ merchantAddress: MERCHANT, merchantFamily: 'evm', destAssetId: USDC.assetId, amountHuman: '80', recipient: MERCHANT });
++  const pay = { originAssetId: BONK.assetId, payerAddress: PAYER };
++  const a = await svc.createAttempt(req.slug, { ...pay, confidential: true });
++  await svc.recordDeposit(a.id, SOL_TX);
++  await assert.rejects(svc.createAttempt(req.slug, pay), { code: 'attempt_in_progress' });
++});
++
++test('private payment that lists no destination transaction: honest "reported" after two SUCCESS polls, never "verified"; a public one keeps waiting', async () => {
++  let st: StatusResponse | 'nf' = 'nf';
++  const mk = (s: string): StatusResponse => ({ status: s as StatusResponse['status'], updatedAt: 'x', swapDetails: { intentHashes: ['i'], nearTxHashes: ['n'], originChainTxHashes: [{ hash: SOL_TX, explorerUrl: 'u' }], destinationChainTxHashes: [] } });
++  for (const priv of [true, false]) {
++    const { svc } = setup({ status: () => st });
++    const req = await svc.createRequest({ merchantAddress: MERCHANT, merchantFamily: 'evm', destAssetId: USDC.assetId, amountHuman: '80', recipient: MERCHANT });
++    const a = await svc.createAttempt(req.slug, { originAssetId: BONK.assetId, payerAddress: PAYER, confidential: priv });
++    await svc.recordDeposit(a.id, SOL_TX);
++    st = mk('SUCCESS');
++    const first = await svc.refresh(a.id);
++    assert.equal(first.state, 'processing'); // one SUCCESS without destination hashes is not enough
++    const second = await svc.refresh(a.id);
++    if (priv) {
++      assert.equal(second.state, 'destination_confirmed');
++      assert.equal(second.verification, 'reported');
++    } else {
++      assert.equal(second.state, 'processing'); // unchanged behaviour for public payments
++    }
++  }
++});
++
++test('API: confidential must be a boolean; the attempt view says whether the payment is private', async () => {
++  const { svc, repo } = setup();
++  const routes = buildRoutes({ service: svc, repo, auth: { secret: 'k'.repeat(32), verifiers: {} }, catalog: { get: async () => [SOL, USDC] }, log: () => {} });
++  const call = async (path: string, body: unknown): Promise<ApiResponse> => routes.find((r) => r.method === 'POST' && r.path === path)!.handler({ params: {}, body, headers: {}, ip: undefined });
++  const body = { originAssetId: SOL.assetId, destAssetId: USDC.assetId, amount: '10', payerAddress: PAYER, recipient: MERCHANT };
++  assert.equal((await call('/api/swaps/preview', { ...body, confidential: 'yes' })).status, 400);
++  assert.equal((await call('/api/swaps', { ...body, confidential: 1 })).status, 400);
++  const priv = await call('/api/swaps', { ...body, confidential: true });
++  assert.equal(priv.status, 201);
++  assert.equal((priv.body as { attempt: { private: boolean } }).attempt.private, true);
++  const pub = await call('/api/swaps', body);
++  assert.equal((pub.body as { attempt: { private: boolean } }).attempt.private, false);
++});
+diff -ruN '--exclude=node_modules' /tmp/orig/shared/src/quote-validation.ts sx/shared/src/quote-validation.ts
+--- /tmp/orig/shared/src/quote-validation.ts	2026-11-27 16:15:55.000000000 +0000
++++ sx/shared/src/quote-validation.ts	2026-11-28 11:45:25.110648949 +0000
+@@ -1,6 +1,19 @@
+ import { sameAddress } from './addresses.ts';
+ import { checkEchoedAppFees } from './fees.ts';
+-import type { AppFee, QuoteResponse } from './types.ts';
++import type { AppFee, QuoteRequestBody, QuoteResponse } from './types.ts';
++
++/**
++ * Whether a private payment must be echoed back by 1Click before we accept the quote. The docs show the request
++ * field but not that the signed quoteRequest repeats it, and that cannot be proven offline. Until `npm run
++ * privacy:check` (dry quotes only) shows the echo, a MISSING echo is tolerated and only a CONTRADICTING one
++ * (public, or a level we did not ask for) is rejected. Flip to true once the check passes.
++ */
++export const REQUIRE_CONFIDENTIALITY_ECHO = false;
++
++/** True when a quote request asked for any confidential level. */
++export function isPrivateRequest(r: Pick<QuoteRequestBody, 'confidentiality'>): boolean {
++  return r.confidentiality === 'basic' || r.confidentiality === 'advanced';
++}
+ 
+ /** What the merchant asked for plus what the customer chose. Everything here is OUR data, not the API's. */
+ export interface PaymentIntent {
+@@ -19,6 +32,8 @@
+   refundTo: string;
+   /** the SpendX fee we asked 1Click to apply; the signed quote must echo it back unchanged */
+   appFees?: AppFee[];
++  /** the customer turned on Private payments: the quote must be (or at least not contradict) a 'basic' confidential swap */
++  confidential?: boolean;
+ }
+ 
+ export interface ValidationResult {
+@@ -50,6 +65,13 @@
+   if (!sameAddress(intent.originBlockchain, r.refundTo, intent.refundTo)) bad('Refund address differs from the payer address');
+   const feeProblem = checkEchoedAppFees(intent.appFees, r.appFees);
+   if (feeProblem) bad(feeProblem);
++  if (intent.confidential) {
++    if (r.confidentiality === undefined) {
++      if (REQUIRE_CONFIDENTIALITY_ECHO) bad('Quote does not confirm the private payment you asked for');
++    } else if (r.confidentiality !== 'basic') bad(`Quote is not private (${r.confidentiality}) although Private payments is on`);
++  } else if (isPrivateRequest(r)) {
++    bad('Quote is private although Private payments is off');
++  }
+ 
+   try {
+     const amountIn = BigInt(q.amountIn);
+diff -ruN '--exclude=node_modules' /tmp/orig/shared/src/types.ts sx/shared/src/types.ts
+--- /tmp/orig/shared/src/types.ts	2026-11-27 16:15:56.000000000 +0000
++++ sx/shared/src/types.ts	2026-11-28 11:45:09.680924029 +0000
+@@ -43,6 +43,11 @@
+   appFees?: AppFee[];
+   /** lowercase partner identifier so NEAR Intents can attribute volume */
+   referral?: string;
++  /**
++   * Privacy level for a normal ORIGIN_CHAIN -> DESTINATION_CHAIN swap (docs: Confidential Swaps). SpendX only ever
++   * sends 'basic', and only when the user turned on Private payments; the field is absent otherwise.
++   */
++  confidentiality?: 'public' | 'basic' | 'advanced';
+ }
+ 
+ export interface Quote {
+diff -ruN '--exclude=node_modules' /tmp/orig/web/src/components/SettingsMenu.tsx sx/web/src/components/SettingsMenu.tsx
+--- /tmp/orig/web/src/components/SettingsMenu.tsx	2026-11-27 16:16:02.000000000 +0000
++++ sx/web/src/components/SettingsMenu.tsx	2026-11-28 11:45:44.110113063 +0000
+@@ -115,6 +115,8 @@
+         </div>
+         <Row icon="coins" label="Local currency" value={cur ? cur.code : 'USD'} onClick={() => setView('currency')} />
+         <Row icon="bars" label="Balances and activity" onClick={() => setView('balances')} />
++        <h3 className="set-section">Privacy</h3>
++        <Switch label="Private payments" hint="Ask NEAR Intents for a confidential swap, so your deposit and the payout can't be matched on-chain. Quotes may differ from public ones." checked={settings.privatePayments} onChange={(v) => update({ privatePayments: v })} />
+         <h3 className="set-section">Merchant</h3>
+         <Row icon="bell" label="Email alerts" onClick={() => setView('alerts')} />
+         <h3 className="set-section">Advanced</h3>
+diff -ruN '--exclude=node_modules' /tmp/orig/web/src/lib/api.ts sx/web/src/lib/api.ts
+--- /tmp/orig/web/src/lib/api.ts	2026-11-27 16:16:04.000000000 +0000
++++ sx/web/src/lib/api.ts	2026-11-28 11:45:44.109916843 +0000
+@@ -45,6 +45,8 @@
+   recipient: string;
+   slippageBps?: number;
+   acknowledgeUncheckedAddress?: boolean;
++  /** Private payments setting: request a confidential swap */
++  confidential?: boolean;
+ }
+ 
+ export interface AlertStatus { enabled: boolean; email?: string; verified?: boolean }
+@@ -73,8 +75,8 @@
+   activity: (token: string) =>
+     call<{ items: { createdAt: string; attempt: AttemptView; request: RequestView | null }[] }>('GET', '/api/activity', undefined, token),
+   request: (slug: string) => call<RequestView>('GET', `/api/requests/${encodeURIComponent(slug)}`),
+-  preview: (slug: string, b: { originAssetId: string; payerAddress: string }) => call<QuotePreview>('POST', `/api/requests/${encodeURIComponent(slug)}/preview`, b),
+-  createAttempt: (slug: string, b: { originAssetId: string; payerAddress: string }) => call<AttemptView>('POST', `/api/requests/${encodeURIComponent(slug)}/attempts`, b),
++  preview: (slug: string, b: { originAssetId: string; payerAddress: string; confidential?: boolean }) => call<QuotePreview>('POST', `/api/requests/${encodeURIComponent(slug)}/preview`, b),
++  createAttempt: (slug: string, b: { originAssetId: string; payerAddress: string; confidential?: boolean }) => call<AttemptView>('POST', `/api/requests/${encodeURIComponent(slug)}/attempts`, b),
+   swapPreview: (b: SwapBody) => call<SwapPreview>('POST', '/api/swaps/preview', b),
+   createSwap: (b: SwapBody) => call<{ request: RequestView; attempt: AttemptView }>('POST', '/api/swaps', b),
+   attempt: (id: string) => call<{ attempt: AttemptView; request: RequestView | null }>('GET', `/api/attempts/${encodeURIComponent(id)}`),
+diff -ruN '--exclude=node_modules' /tmp/orig/web/src/lib/settings.ts sx/web/src/lib/settings.ts
+--- /tmp/orig/web/src/lib/settings.ts	2026-11-27 16:16:04.000000000 +0000
++++ sx/web/src/lib/settings.ts	2026-11-28 11:45:44.109473145 +0000
+@@ -11,10 +11,12 @@
+   hideBalances: boolean;
+   hideSmall: boolean;
+   activityPageSize: PageSize;
++  /** ask NEAR Intents for a confidential swap on payments and swaps made from this browser */
++  privatePayments: boolean;
+ }
+ 
+ /** Dark is the default so the app looks exactly as it did before light mode existed; "Auto" follows the device. */
+-export const DEFAULT_SETTINGS: Settings = { theme: 'dark', currency: 'USD', hideBalances: false, hideSmall: false, activityPageSize: 10 };
++export const DEFAULT_SETTINGS: Settings = { theme: 'dark', currency: 'USD', hideBalances: false, hideSmall: false, activityPageSize: 10, privatePayments: false };
+ export const SETTINGS_KEY = 'spendx.settings.v1';
+ export const SMALL_BALANCE_USD = 1;
+ export const HIDDEN = '••••';
+@@ -31,6 +33,7 @@
+     hideBalances: typeof o.hideBalances === 'boolean' ? o.hideBalances : d.hideBalances,
+     hideSmall: typeof o.hideSmall === 'boolean' ? o.hideSmall : d.hideSmall,
+     activityPageSize: PAGE_SIZES.includes(o.activityPageSize as PageSize) ? (o.activityPageSize as PageSize) : d.activityPageSize,
++    privatePayments: typeof o.privatePayments === 'boolean' ? o.privatePayments : d.privatePayments,
+   };
+ }
+ 
+diff -ruN '--exclude=node_modules' /tmp/orig/web/src/pages/Pay.tsx sx/web/src/pages/Pay.tsx
+--- /tmp/orig/web/src/pages/Pay.tsx	2026-11-27 16:16:06.000000000 +0000
++++ sx/web/src/pages/Pay.tsx	2026-11-28 11:47:16.167473431 +0000
+@@ -12,6 +12,7 @@
+ import { fromBaseUnits, toBaseUnits } from '../../../shared/src/amounts.ts';
+ import type { Token } from '../../../shared/src/types.ts';
+ import { useWallets } from '../wallets/WalletContext.tsx';
++import { useSettings } from '../settings/SettingsContext.tsx';
+ import { AssetBox } from '../components/AssetBox.tsx';
+ import { ChainIcon, Icon, Skeleton, TokenIcon } from '../components/Icon.tsx';
+ import { CostDetails } from '../components/CostDetails.tsx';
+@@ -23,6 +24,7 @@
+ 
+ export function Pay({ slug }: { slug: string }) {
+   const w = useWallets();
++  const { settings } = useSettings();
+   const now = useNow();
+   const [req, setReq] = useState<RequestView | null>(null);
+   const [chains, setChains] = useState<CatalogChain[]>([]);
+@@ -56,20 +58,20 @@
+   };
+   const chainReason = (c: CatalogChain): string | null => (c.tokens.some((t) => tokenReason(t, c) === null) ? null : 'not supported yet');
+ 
+-  useEffect(() => { setPreview(null); setPreviewErr(null); setAttempt(null); setError(null); setBalance(null); }, [token?.assetId, payer]);
++  useEffect(() => { setPreview(null); setPreviewErr(null); setAttempt(null); setError(null); setBalance(null); }, [token?.assetId, payer, settings.privatePayments]);
+ 
+   useEffect(() => {
+     if (!req || !token || !estPayer || req.status !== 'open') { setPreviewing(false); return; }
+     let off = false;
+     setPreviewing(true);
+     const t = setTimeout(() => {
+-      api.preview(slug, { originAssetId: token.assetId, payerAddress: estPayer })
++      api.preview(slug, { originAssetId: token.assetId, payerAddress: estPayer, confidential: settings.privatePayments })
+         .then((p) => { if (!off) { setPreview(p); setPreviewErr(null); } })
+         .catch((e) => { if (!off) { setPreview(null); setPreviewErr(errorMessage(e)); } })
+         .finally(() => { if (!off) setPreviewing(false); });
+     }, 400);
+     return () => { off = true; clearTimeout(t); };
+-  }, [slug, req?.status, token?.assetId, estPayer]);
++  }, [slug, req?.status, token?.assetId, estPayer, settings.privatePayments]);
+ 
+   useEffect(() => {
+     if (!adapter || !token || !payer) return;
+@@ -84,7 +86,7 @@
+     if (!token || !payer || !req) return;
+     setBusy('quote'); setError(null);
+     try {
+-      const a = await api.createAttempt(slug, { originAssetId: token.assetId, payerAddress: payer });
++      const a = await api.createAttempt(slug, { originAssetId: token.assetId, payerAddress: payer, confidential: settings.privatePayments });
+       setAttempt(a);
+       saveHistory({ attemptId: a.id, slug, label: `Pay ${req.destination.amountFormatted} ${req.destination.symbol}`, kind: 'payment', fromChain: chain, fromSymbol: token.symbol, toChain: req.destination.blockchain, toSymbol: req.destination.symbol, amountIn: a.deposit.amountFormatted, payer });
+     } catch (e) { setError(errorMessage(e)); } finally { setBusy(null); }
+@@ -166,6 +168,8 @@
+             <i className="flip" aria-hidden="true"><Icon name="arrowDown" /></i>
+           </div>
+ 
++          {token && settings.privatePayments && <small className="muted">Private payment is on: NEAR Intents routes this as a confidential swap, so your deposit and the payout can’t be matched on-chain. Change it in Settings.</small>}
++
+           {token && (
+             <CostDetails
+               label="Estimated fees"
+diff -ruN '--exclude=node_modules' /tmp/orig/web/src/pages/Swap.tsx sx/web/src/pages/Swap.tsx
+--- /tmp/orig/web/src/pages/Swap.tsx	2026-11-27 16:16:06.000000000 +0000
++++ sx/web/src/pages/Swap.tsx	2026-11-28 11:47:16.167047774 +0000
+@@ -13,6 +13,7 @@
+ import { validateAddress } from '../../../shared/src/addresses.ts';
+ import type { Token } from '../../../shared/src/types.ts';
+ import { useWallets } from '../wallets/WalletContext.tsx';
++import { useSettings } from '../settings/SettingsContext.tsx';
+ import { AssetBox } from '../components/AssetBox.tsx';
+ import { AssistantBar } from '../components/AssistantBar.tsx';
+ import { ActivityTable } from '../components/ActivityTable.tsx';
+@@ -27,6 +28,7 @@
+ 
+ export function Swap() {
+   const w = useWallets();
++  const { settings } = useSettings();
+   const now = useNow();
+   const [chains, setChains] = useState<CatalogChain[]>([]);
+   const [loadErr, setLoadErr] = useState<string | null>(null);
+@@ -105,20 +107,20 @@
+   const estRecipient = recipient && recipientCheck && recipientCheck.status !== 'invalid' ? recipient : toChainObj ? estimateAddress(toChainObj.family) : null;
+   const canEstimate = !!from && !!to && amountOk && !sameToken && !!estPayer && !!estRecipient;
+ 
+-  useEffect(() => { setPreview(null); setPreviewErr(null); setFinal(null); setError(null); }, [from?.assetId, to?.assetId, amount, recipient, slippage, payer]);
++  useEffect(() => { setPreview(null); setPreviewErr(null); setFinal(null); setError(null); }, [from?.assetId, to?.assetId, amount, recipient, slippage, payer, settings.privatePayments]);
+ 
+   useEffect(() => {
+     if (!canEstimate || !from || !to || !estPayer || !estRecipient) { setPreviewing(false); return; }
+     let off = false;
+     setPreviewing(true);
+     const t = setTimeout(() => {
+-      api.swapPreview({ originAssetId: from.assetId, destAssetId: to.assetId, amount, payerAddress: estPayer, recipient: estRecipient, slippageBps: slippage, acknowledgeUncheckedAddress: true })
++      api.swapPreview({ originAssetId: from.assetId, destAssetId: to.assetId, amount, payerAddress: estPayer, recipient: estRecipient, slippageBps: slippage, acknowledgeUncheckedAddress: true, confidential: settings.privatePayments })
+         .then((p) => { if (!off) { setPreview(p); setPreviewErr(null); } })
+         .catch((e) => { if (!off) { setPreview(null); setPreviewErr(errorMessage(e)); } })
+         .finally(() => { if (!off) setPreviewing(false); });
+     }, 500);
+     return () => { off = true; clearTimeout(t); };
+-  }, [canEstimate, from?.assetId, to?.assetId, amount, estPayer, estRecipient, slippage]);
++  }, [canEstimate, from?.assetId, to?.assetId, amount, estPayer, estRecipient, slippage, settings.privatePayments]);
+ 
+   useEffect(() => {
+     if (!adapter || !from || !payer) { setBalance(null); return; }
+@@ -147,7 +149,7 @@
+     if (!from || !to || !payer) return;
+     setBusy('quote'); setError(null);
+     try {
+-      const r = await api.createSwap({ originAssetId: from.assetId, destAssetId: to.assetId, amount, payerAddress: payer, recipient, slippageBps: slippage, acknowledgeUncheckedAddress: ack });
++      const r = await api.createSwap({ originAssetId: from.assetId, destAssetId: to.assetId, amount, payerAddress: payer, recipient, slippageBps: slippage, acknowledgeUncheckedAddress: ack, confidential: settings.privatePayments });
+       setFinal(r);
+       saveHistory({ attemptId: r.attempt.id, slug: r.request.slug, label: `Swap ${amount} ${from.symbol} to ${to.symbol}`, kind: 'swap', fromChain, fromSymbol: from.symbol, toChain, toSymbol: to.symbol, amountIn: amount, payer });
+     } catch (e) { setError(errorMessage(e)); } finally { setBusy(null); }
+@@ -246,6 +248,8 @@
+             {!recipientFromAssistant && recipientEdited && ownAddress && recipient && recipient !== ownAddress && <small className="warn">This is not your connected wallet's address.</small>}
+           </label>
+ 
++          {from && to && settings.privatePayments && <small className="muted">Private payment is on: NEAR Intents routes this as a confidential swap, so your deposit and the payout can’t be matched on-chain. Change it in Settings.</small>}
++
+           {from && to && (
+             <CostDetails
+               label="Estimated cost"
+diff -ruN '--exclude=node_modules' /tmp/orig/web/test/settings.test.ts sx/web/test/settings.test.ts
+--- /tmp/orig/web/test/settings.test.ts	2026-11-27 16:16:10.000000000 +0000
++++ sx/web/test/settings.test.ts	2026-11-28 11:46:28.185048557 +0000
+@@ -8,7 +8,10 @@
+   assert.deepEqual(parseSettings('not json'), DEFAULT_SETTINGS);
+   assert.deepEqual(parseSettings('[1,2]'), DEFAULT_SETTINGS);
+   const s = parseSettings(JSON.stringify({ theme: 'light', currency: 'KES', hideBalances: true, hideSmall: 'yes', activityPageSize: 25, extra: 1 }));
+-  assert.deepEqual(s, { theme: 'light', currency: 'KES', hideBalances: true, hideSmall: false, activityPageSize: 25 });
++  assert.deepEqual(s, { theme: 'light', currency: 'KES', hideBalances: true, hideSmall: false, activityPageSize: 25, privatePayments: false });
++  assert.equal(parseSettings(JSON.stringify({ privatePayments: true })).privatePayments, true);
++  assert.equal(parseSettings(JSON.stringify({ privatePayments: 'yes' })).privatePayments, false); // only a real boolean turns it on
++  assert.equal(DEFAULT_SETTINGS.privatePayments, false); // private payments is opt-in
+   assert.equal(parseSettings(JSON.stringify({ currency: 'XYZ', theme: 'neon', activityPageSize: 7 })).currency, 'USD');
+   assert.equal(DEFAULT_SETTINGS.theme, 'dark'); // the look people already know stays the default
+ });
