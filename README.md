@@ -1,62 +1,307 @@
 # SpendX
 
-**Pay on any chain with any token.** SpendX is a cross-chain payment and swap layer built on **NEAR Intents**.
-A merchant asks for an exact amount of a token on a chain of their choice. A customer pays from whatever token
-and chain they already hold. NEAR Intents routes and settles the transfer, and SpendX tracks it to delivery and,
-where it can, checks that delivery on the destination chain itself.
+**Know what your Solana wallet can actually spend, then spend it on any chain in one transfer.**
 
-> **Status: hackathon build (NEAR HACKATHON 2026).** This README describes what the code does today.
-> Rows marked *not yet implemented* or *not yet tested with real funds* are exactly that.
+SpendX scores every token you hold from 0 to 100 on how practical it is to *spend*, using **CoinGecko API** market and on-chain data
+(pool liquidity, volatility, volume) checked against live routes. Then it lets you act on the answer: pay a merchant or swap, from the token and chain you already hold,
+settled through **NEAR Intents (1Click)**. Several people can even split one invoice, each paying with a different token and wallet.
+
+> **Built for [Long Tail: a CoinGecko API Hackathon on Solana](https://superteam.fun/earn/hackathon/long-tail)** (CoinGecko API × Superteam Earn, 1 to 15 December 2026).
+> **Track: Consumer apps.** *Data by [CoinGecko API](https://www.coingecko.com/en/api).*
+> SpendX is not affiliated with or endorsed by CoinGecko.
+
+| | |
+| --- | --- |
+| **Live app** | <https://spend-x-ten.vercel.app/> |
+| **Demo video (3 min)** | TODO: add the video link |
+| **Repository** | TODO: add the public GitHub link |
+
+![SpendX Portfolio Intelligence](docs/screenshots/01-spendability-ranking.png)
 
 ---
 
 ## Contents
 
-1. [What SpendX is](#what-spendx-is)
-2. [The problem](#the-problem)
-3. [How a payment works](#how-a-payment-works)
-4. [Architecture](#architecture)
-5. [NEAR technologies used, and how](#near-technologies-used-and-how)
-6. [Safety design](#safety-design)
-7. [What works today](#what-works-today)
-8. [Run it locally](#run-it-locally)
-9. [Configuration](#configuration)
-10. [Revenue](#revenue)
-11. [Deploying (Render and Vercel)](#deploying-render-and-vercel)
-12. [Testing instructions](#testing-instructions)
-13. [Project layout](#project-layout)
-14. [Hackathon disclosure](#hackathon-disclosure)
+1. [The idea](#the-idea)
+2. [What was built for this hackathon](#what-was-built-for-this-hackathon)
+3. [How CoinGecko API is used](#how-coingecko-api-is-used)
+4. [How Solana is used](#how-solana-is-used)
+5. [Screenshots](#screenshots)
+6. [Try it in two minutes](#try-it-in-two-minutes)
+7. [Architecture](#architecture)
+8. [Spendability Index (details)](#portfolio-intelligence--the-spendability-index)
+9. [Smart Checkout (details)](#collaborative-smart-checkout-group-invoices)
+10. [The payment engine: NEAR Intents](#the-payment-engine-near-intents)
+11. [Safety design](#safety-design)
+12. [What works today](#what-works-today)
+13. [Run it locally](#run-it-locally)
+14. [Configuration](#configuration)
+15. [Revenue](#revenue)
+16. [Deploying (Render and Vercel)](#deploying-render-and-vercel)
+17. [Testing instructions](#testing-instructions)
+18. [Project layout](#project-layout)
+19. [Disclosure](#disclosure)
 
 ---
 
-## What SpendX is
+## The idea
 
-SpendX has three connected parts:
+A wallet balance is not spending power. A Solana wallet can hold SOL, USDC and a dozen long-tail tokens, and the dollar total says nothing about which of them
+you could really spend today: some have deep liquidity, some have a pool you would move by yourself, some are wildly volatile, and some cannot be routed to the
+token a merchant wants at all.
 
-- **Payment requests (merchant side).** A merchant signs in with a wallet and creates a request: *"I want exactly 25 USDC on Base, sent to this address."*
-  They get a shareable link (`/#/pay/<slug>`) and a dashboard that shows each request's status.
-- **Pay with anything (customer side).** The customer opens the link, connects a wallet, and picks any source network and token from the live NEAR Intents catalog.
-  SpendX gets a quote that delivers the **exact** amount the merchant asked for, shows the cost, and asks the customer to approve one transfer from their own wallet.
-- **One-click Swap.** The same machinery for personal use: send an exact amount of one token, receive another token on any chain, delivered to your own address.
-  An optional **AI assistant** turns a sentence such as "10 SOL to USDC on Base" into a pre-filled swap card for review. It only proposes; it can never sign or send.
+SpendX answers one question: ***how practical is what I hold, for spending?***
 
-SpendX never holds keys and never holds funds. Every transfer is signed by the customer in their own wallet,
-and the money moves through NEAR Intents' deposit addresses, not through a SpendX account.
+1. **Measure it.** CoinGecko supplies the market side: pool reserves, 24h volume, market cap, 24h change and 7 days of hourly prices.
+   SpendX adds a live route check (a real NEAR Intents dry quote) and combines them into a transparent **Spendability Index** from 0 to 100.
+   Every component says what it measured, and anything that cannot be measured is shown as *not measured* and never guessed.
+2. **Act on it.** Pick any asset and pay or swap with it. The customer approves one transfer from their own wallet; the merchant receives the exact token, amount and chain they asked for.
+3. **Share it.** In **Smart Checkout**, a merchant creates one USD invoice and friends, colleagues or customers each chip in with whatever they hold.
+   CoinGecko values every contribution and the Universal Payment Solver ranks each person's best route.
 
-## The problem
+SpendX never holds keys or funds. Every transfer is signed by the user in their own wallet.
 
-Getting paid on a specific chain, in a specific token, normally forces the payer to do the work:
-swap into the right token, bridge to the right chain, maybe swap again, then send, with a different wallet, fee and failure mode at each step.
-Merchants either accept only what is convenient for them (and lose customers) or reconcile a mess of partial and misrouted payments.
+## What was built for this hackathon
 
-SpendX collapses that into one step for the customer and one guarantee for the merchant:
+SpendX began as an entry to the NEAR hackathon (1 to 14 November 2026): the payment and swap engine on NEAR Intents, the wallet adapters and the merchant dashboard.
+That base is described below for completeness and is **not** the Long Tail entry. The Long Tail features are the two that sit on top of it and are built around CoinGecko data and Solana:
 
-- The **customer** chooses what they hold and approves a single transfer.
-- The **merchant** receives *exactly* the requested amount, in the requested token, on the requested chain.
-- If the cross-chain swap fails, NEAR Intents **refunds the customer** to their own address, and SpendX shows the refund.
-- A payment is only shown as **confirmed after delivery is confirmed**, not when the customer clicks send.
+| New feature | Where it lives | CoinGecko API | Solana |
+| --- | --- | --- | --- |
+| **Portfolio Intelligence and the Spendability Index** (`#/portfolio`, Intelligence tab) | `server/src/market-intelligence.ts`, `server/src/route-intelligence.ts`, `shared/src/spendability.ts`, `shared/src/wallet-inventory.ts`, `web/src/pages/PortfolioIntelligence.tsx` | Core: liquidity, volume, volatility, market cap, identity | Independent discovery of SOL and every SPL token in the connected wallet; on-chain data for the `solana` network |
+| **Collaborative Smart Checkout** with the Universal Payment Solver and merchant incentives (`#/invoices`, `#/invoice/<id>`) | `server/src/invoices.ts`, `server/src/invoice-routes.ts`, `shared/src/invoice.ts`, `supabase/migrations/0004_collaborative_invoices.sql`, `web/src/pages/Invoices.tsx`, `web/src/pages/InvoiceCheckout.tsx` | Values every contribution, cross-checked against a second price source; labelled price estimates beside each route | Solana wallets contribute (SOL and SPL), sign through the Wallet Standard adapter and reconcile by transaction signature |
 
-## How a payment works
+
+Small supporting changes that the new features needed, such as the CoinGecko-backed logo cache, the 7-day price chart and the local-currency setting, are listed under [How CoinGecko API is used](#how-coingecko-api-is-used).
+
+## How CoinGecko API is used
+
+CoinGecko data is the core of the Intelligence feature and the pricing layer of Smart Checkout. Without it there is no score and no valuation. All calls run **on the server**; the browser never sees the key.
+
+### Endpoints
+
+| Endpoint | What SpendX takes from it | Where |
+| --- | --- | --- |
+| `GET /onchain/networks/{network}/tokens/multi/{addresses}` (network `solana` for Solana wallets; EVM networks are mapped too; 30 addresses per call) | Price, 24h volume, **pool reserves in USD (the liquidity measure)**, and name, symbol, icon and CoinGecko coin id for a token found only by its mint address | `server/src/market-intelligence.ts` |
+| `GET /coins/markets?ids=…&sparkline=true&price_change_percentage=24h` | 24h change, market volume, market cap and **7 days of hourly prices**, which feed the volatility and activity scores | `server/src/market-intelligence.ts` |
+| `GET /coins/markets?symbols=…&sparkline=true` | The Portfolio chart: hourly prices for the tokens you hold (the browser sends symbols only, never an address or a balance) | `server/src/price-history.ts` |
+| `GET /coins/markets` (by market cap) and `GET /asset_platforms` | Chain and token logos, cached for 12 hours | `server/src/icons.ts` |
+| `GET /exchange_rates` | The "Local currency" display setting (cached for an hour; payments always stay in USD) | `server/src/rates.ts` |
+
+### How the data drives the product
+
+| CoinGecko field | Becomes | Weight in the 0 to 100 score |
+| --- | --- | ---: |
+| Pool reserves ÷ the amount you want to spend | **Market liquidity** (log scale: 10x scores 0, 1000x scores 100) | 20% |
+| Hourly prices over 7 days | **Price stability** (daily volatility, from the stdev of hourly log returns) | 20% |
+| 24h volume (capped when volume is over 2x market cap, a wash-trading signal) | **Trading activity** (log scale: $50k scores 0, $50M scores 100) | 15% |
+| Market cap, 24h change, price | Context shown beside the score and the value of each holding | |
+| (Not CoinGecko) live 1Click dry quote | **SpendX route** and **conversion cost** | 35% and 10% |
+
+In Smart Checkout the CoinGecko USD price of the settlement token values each contribution, and the price and its observation time are stored with it.
+If CoinGecko and the 1Click catalog disagree by more than 10%, no contribution is created, because a wrong price would shortchange the merchant or overcharge the payer.
+
+### Rules the integration follows
+
+- **The key stays on the server.** It is read from `COINGECKO_API_KEY` and sent only in a request header. There is no key in the browser, the repository or `.env.example`.
+- **Nothing is invented.** A field CoinGecko did not return is `null` and the page says *unavailable*. A component that cannot be measured is *not measured*; the other components are re-weighted and the page shows the confidence.
+- **Unlisted tokens are untrusted.** A logo is shown only for tokens CoinGecko lists; others carry an *Unverified* badge, and an unlisted token's price is ignored below $25,000 of pool liquidity so a fake pool cannot inflate a total.
+- **Friendly to rate limits.** Requests are spaced out and cached for 5 minutes, back off for 60 seconds after a 429, and the last good copy is served and marked *stale* if CoinGecko is unreachable.
+- **Attribution.** A linked **Data by CoinGecko API** credit (`web/src/components/CoinGeckoCredit.tsx`) is shown in the footer of every page, which covers token and chain logos and prices everywhere,
+  and again next to the data itself: the Portfolio price chart, the Portfolio Intelligence page, both places on the invoice page, and the Local currency setting (exchange rates).
+
+### Using your own key
+
+```bash
+cp .env.example .env
+# COINGECKO_API_KEY=<your key>
+# Analyst or paid key: also uncomment COINGECKO_BASE_URL=https://pro-api.coingecko.com/api/v3
+```
+
+The server picks the header from the base URL: `x-cg-pro-api-key` for the pro host, `x-cg-demo-api-key` otherwise. The hackathon Analyst key (free until 31 December 2026) uses the pro host.
+If a plan has no access to an endpoint, the matching component shows *not measured* instead of a made-up number.
+
+## How Solana is used
+
+Solana is where the user's money is read, scored and signed, not an afterthought.
+
+- **Solana wallets.** Connection uses the open **Wallet Standard**, so Phantom, Solflare, OKX, Backpack and other wallets work without a wallet-specific integration (`web/src/wallets/svm-wallets.ts`, `svm.ts`).
+- **Independent discovery of what you hold.** After a scan, SpendX reads native SOL and every classic SPL token account of the connected wallet, read-only, adds up accounts of the same mint and drops zero balances.
+  Tokens that SpendX cannot route are still shown and scored on market data, so you see your whole wallet, not only the supported part (`shared/src/wallet-inventory.ts`).
+  Identity is **network + mint**, never a symbol, because anyone can mint a token called "USDC".
+- **CoinGecko on-chain data for Solana.** The `solana` network is queried by mint address for pool reserves, volume and price. This is the liquidity that the score is built on.
+- **Signing and paying from Solana.** Native SOL and classic SPL transfers are built in `web/src/wallets/svm.ts` and `shared/src/spl.ts`.
+  The recipient's token account is created in the same transaction when missing. **Token-2022 mints are refused on purpose**, because they can carry transfer fees or hooks.
+- **Solana as a destination.** A merchant can ask to be paid in any Solana token, and SpendX checks delivery itself: the Solana verifier reads the transaction's SOL and SPL **balance changes** and requires the recipient to have received *at least* the promised amount (`server/src/verifiers.ts`).
+  A mismatch becomes *Needs review*, never *paid*.
+- **Route checks on Solana.** For a connected Solana wallet, the Intelligence page asks 1Click for a live **dry quote** (no funds move, nothing is stored) from each asset to same-chain USDC or USDT and to **USDC on Solana**, so the score reflects whether the asset can actually become spendable money.
+- **Sign-in with a Solana wallet.** Merchant sign-in signs a plain text message with ed25519. No transaction, no fee, single-use challenge (`server/src/auth.ts`).
+- **A safe RPC path.** The browser reads Solana through `/api/solana-rpc`, a read-only proxy that allows five read methods, rejects batches, requires a mint filter on token lookups and is rate limited. A private RPC key lives only on the server.
+- **Real mainnet use.** Payments have been made end to end on Solana mainnet. Transactions:
+  [`5Ni32Q9e…LDqjdJ`](https://solscan.io/tx/5Ni32Q9eHCsBuYgjaKsbs7WLmktg7NECMDegcFJKbsxArNKfdkH9TQPvAtBv3AoVWrrKeena7HADNjXVN6LDqjdJ) and
+  [`4e6vU6BP…aM6r`](https://solscan.io/tx/4e6vU6BPBQ1G2Sy85xtJPcDhUAbydYUrKGGqC52EkAxmkSH1QosGZqEwzZRu2D5rwdwNnVwKQHdMZUiU81uDaM6r).
+
+**What SpendX does not do on Solana:** it deploys no Solana program of its own, and it does not scan Token-2022 balances yet (the page says so).
+
+## Screenshots
+
+TODO: capture two to four screenshots or GIFs into `docs/screenshots/` and keep the file names below, or edit the paths.
+
+| | |
+| --- | --- |
+| ![Spendability ranking](docs/screenshots/01-spendability-ranking.png) | ![Why this score](docs/screenshots/02-asset-analysis.png) |
+| **Spendability ranking** of everything in a Solana wallet | **Why this score**: each CoinGecko-driven component and what it measured |
+| ![Smart Checkout invoice](docs/screenshots/03-smart-checkout.png) | ![Payment status](docs/screenshots/04-payment-status.png) |
+| **Smart Checkout**: one invoice, several people, different tokens | **Verified on-chain**: SpendX confirms delivery on the destination chain |
+
+## Try it in two minutes
+
+No funds are needed to see the CoinGecko and Solana features.
+
+1. Open the app and click **Connect wallet**. Choose a Solana wallet.
+2. Open **Portfolio** and wait for the scan. Switch to **Intelligence**.
+   *Expected:* every SOL and SPL token in the wallet, ranked by Spendability, with tier, confidence and a *Data by CoinGecko API* line.
+3. Click any asset. *Expected:* **Why this score**, with liquidity, stability, activity, route and conversion cost, each showing what was measured. Unlisted tokens carry an *Unverified* badge.
+4. Open **Merchant → Smart Checkout → New invoice**, sign in with the wallet (a text signature, no fee) and create a $200 invoice. Open the invoice link in another browser.
+   *Expected:* **Find my best way to pay** ranks the routes by cost, with CoinGecko prices beside each quote as a labelled estimate.
+5. Optional, small real funds: contribute about $1 and watch the status go from *Processing* to *Verified on-chain*.
+
+Run it locally with the steps in [Run it locally](#run-it-locally); for a quick look with no database use `REPOSITORY=memory`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (React + Vite)"]
+    UI["Portfolio Intelligence · Smart Checkout<br/>Swap · Pay · Merchant · Activity"]
+    W["Wallet adapters<br/>Solana (Wallet Standard) · EVM · NEAR Connect"]
+  end
+
+  subgraph Server["SpendX server (Node + Express)"]
+    API["REST API"]
+    MI["Market intelligence<br/>cache · rate-limit spacing · stale fallback"]
+    SC["Spendability + route checks<br/>(dry quotes)"]
+    INV["Smart Checkout<br/>valuation · capacity guard"]
+    SVC["Payment service<br/>requests · attempts · state machine"]
+    VER["Delivery verifiers<br/>Solana · EVM"]
+    PROXY["/api/solana-rpc<br/>read-only proxy"]
+  end
+
+  CG["CoinGecko API<br/>/onchain · /coins/markets<br/>/exchange_rates · /asset_platforms"]
+  OC["NEAR Intents<br/>1Click API"]
+  SOL["Solana RPC"]
+  DB[("Supabase Postgres")]
+
+  UI -->|"/api"| API
+  W -->|"user signs and sends"| SOL
+  W -->|"Solana reads"| PROXY
+  API --> MI --> CG
+  API --> SC --> OC
+  API --> INV --> MI
+  INV --> SVC
+  SVC --> OC
+  SVC --> DB
+  SVC --> VER --> SOL
+  PROXY --> SOL
+```
+
+**Trust boundaries.** The browser holds no secrets and talks only to SpendX's own `/api`. The server never holds user keys and cannot move a user's funds.
+The wallet is the only signer. Delivery is confirmed, not assumed.
+
+---
+
+## Portfolio Intelligence & the Spendability Index
+
+The Portfolio page has two views: **Holdings** (as before) and **Intelligence**. Intelligence answers: *how practical is what I hold for spending through SpendX?* It keeps four things separate: what is in the wallet, what SpendX (NEAR Intents 1Click) lists, what has a working route right now, and how healthy the market is.
+
+### What it does
+
+- **Independent Solana discovery.** After a scan, a connected Solana wallet is asked for native SOL and every classic SPL token account (read-only through the existing RPC proxy: no signing, no wallet prompt). Accounts of one mint are added up, zero balances dropped. Tokens SpendX does not list appear under "Also in your wallet" on Holdings and in the Intelligence table, but never in a payment or swap selector (those still read only the 1Click catalog).
+- **Not a complete inventory.** Token-2022 tokens are not scanned and the page says so. EVM and NEAR still use the catalog scan; the inventory model (`shared/src/wallet-inventory.ts`) is built so discovery can be added for them later.
+- **Identity is network + contract/mint**, never a symbol. Support is matched by that key against the live catalog (`supported` / `unsupported` / `unknown` when the catalog failed to load).
+- **Unlisted tokens are treated as untrusted.** Only CoinGecko-listed tokens get a logo; others are badged "Unverified", and an unlisted token's price is ignored below $25,000 of pool liquidity so a fake pool cannot inflate your total.
+- **Route checks** use dry quotes (`PaymentService.previewSwap`): same-chain USDC (or USDT), plus USDC on Solana when a Solana wallet is connected. No funds move, nothing is stored, the payment flow is untouched. A quote is treated as expired after 2 minutes. An "amount too small" answer is *no verdict*, not "no route".
+- The existing hero total and chart are unchanged. Tokens outside the catalog are shown separately and are not in that total. The chart is captioned as price movement of today's holdings (not past balances, no deposits/withdrawals). 24h and 7d only; 30-day is not implemented.
+
+### Spendability Index (0-100)
+
+All weights and thresholds live in `SPENDABILITY_CONFIG` (`shared/src/spendability.ts`).
+
+| Component | Weight | How it is measured |
+|---|---:|---|
+| SpendX route | 35% | live quote works = 100; listed but quote failed = 0; not in catalog = 0; not checked / no verdict = not measured |
+| Conversion efficiency | 10% | what the live quote loses to fees and slippage (1 - USD out / USD in): 0.5% or less = 100, 5% or more = 0. Needs a working quote |
+| Market liquidity | 20% | on-chain pool reserves ÷ amount to spend, log scale: 10x = 0, 1000x = 100 |
+| Price stability | 20% | daily volatility = stdev of hourly log returns over 7 days × √24: 0.1% = 100, 8% = 0 (needs 48+ points) |
+| Trading activity | 15% | 24h volume, log scale: $50k = 0, $50M = 100; capped at 60 if volume is over 2x market cap |
+
+A component that cannot be measured is **not measured** (never 0 or 100); the others are re-weighted, and the page shows the share of weights measured plus a confidence label (high ≥ 85%, medium ≥ 55%). Conversion cost only counts as missing when a route works. Every asset also gets a **market-only score**, so a great market never hides a missing route. `spendable` is true only with a working live quote. The **portfolio score** is the value-weighted score of spendable assets with at least 60% of weights measured; unsupported assets never count. The explanation sentence is generated from the measured components only.
+
+### Endpoints
+
+CoinGecko (key stays on the server, header only; with an Analyst or paid key set `COINGECKO_BASE_URL` to the pro host, see [Configuration](#configuration)):
+- `GET /onchain/networks/{network}/tokens/multi/{addresses}`: price, 24h volume, pool reserves, name/symbol/icon (30 addresses per call)
+- `GET /coins/markets?ids=…&sparkline=true`: 24h change, market volume/cap, 7 days of hourly prices
+
+1Click: `POST /v0/quote` (dry), already used by the swap preview; the token catalog via `/api/catalog`.
+
+New SpendX endpoints: `POST /api/intelligence/market`, `POST /api/intelligence/routes` (both rate-limited, validated). The market server spaces CoinGecko calls (~2.2 s), caches 5 min, backs off 60 s on a 429, and serves the last good copy marked stale on errors. No new environment variables and no database changes.
+
+Attribution shown on the page: "Data by CoinGecko API".
+
+## Collaborative Smart Checkout (group invoices)
+
+Several people pay one merchant invoice with different tokens, wallets and networks. Merchant: the **Smart Checkout** tab inside **Merchant** (`#/invoices`), next to Payment links. Contributors open the shared link (`#/invoice/<id>`).
+
+### How it works (and why it is safe)
+
+- An invoice is a **USD target** (`total_usd_cents`, integer cents), settled in one catalog token to one address.
+- Every contribution is its **own ordinary exact-output NEAR Intents payment**, created as a normal payment request and sent **straight to the merchant's address**. SpendX never holds funds and uses no new smart contract. Quoting, signing, status checks, refunds and the background reconciler are the existing payment engine, unchanged.
+- A contribution counts **only when its destination transfer is confirmed** (`destination_confirmed`, not a verification mismatch). The state is derived on the server from the payment engine's attempt records; nothing a browser sends can mark money as received. Each contribution shows whether delivery was **verified** by SpendX on the destination chain or only **reported** by NEAR Intents.
+- **No over-funding.** A database trigger (`invoice_capacity_guard`) locks the invoice row and rejects a contribution that would push active shares above the total, so two people racing for the last dollars cannot both win. Shares of failed, refunded, cancelled or expired contributions are released and can be taken by someone else. In the rare case a late deposit lands after its share was reused, the extra is shown as "overpaid" for the merchant to refund.
+- **Completion.** An invoice becomes `completed` (with an `invoice_settlements` row) only when confirmed contributions reach the total, never on reserved or in-flight money. Expiry is derived: an expired invoice with confirmed payments is "partially funded" (those payments already reached the merchant; nothing is pending to refund), with none it is "expired". Cross-chain contributions are not atomic; each has its own status.
+- **Valuation.** Each contribution records the settlement token's USD price, its source and its time. CoinGecko is used first; the 1Click catalog price is the fallback. If the two disagree by more than 10%, nothing is created. Token amounts round up so the merchant is never short. These are valuations, never execution quotes.
+- **Universal Payment Solver.** On the checkout page, SpendX reads the contributor's connected wallets, keeps only tokens in the 1Click catalog with enough balance, asks NEAR Intents for a real **dry quote** for each, and ranks them by estimated cost. Unsupported assets are never shown as payment options. CoinGecko prices are shown beside each quote as a labelled estimate. The final quote is locked when the contributor continues, and they approve it in their own wallet.
+- **Solana.** Solana wallets connect, show SOL and SPL balances, get quotes and sign through the existing adapter. Contributions reconcile by transaction signature and the NEAR Intents status, as for any SpendX payment.
+
+### Incentives ("bounties")
+
+Merchants can offer a **percentage back** or a **fixed cashback**, limited to a source token/network, a minimum contribution, a total budget and an expiry. Eligibility is shown before paying and is **re-checked on the server against the verified payment** (the source token actually used) once the contribution is confirmed; a contribution that began while an offer was live keeps it. Budgets are enforced and the best eligible offer wins.
+
+Rewards are **recorded obligations of the merchant**, shown as "pending". SpendX does not hold or send rewards. A reward only shows "paid" after the merchant records a transfer hash, which SpendX does not verify. Nothing is advertised as guaranteed.
+
+### Database migration
+
+Run `supabase/migrations/0004_collaborative_invoices.sql` in the Supabase SQL editor (after 0001-0003). It adds `invoices`, `invoice_contributions`, `incentive_campaigns`, `reward_records` and `invoice_settlements` (RLS on, no policies: server only) and the capacity trigger. It alters no existing table.
+
+### Endpoints
+
+Merchant (signed in): `POST/GET /api/merchant/invoices`, `GET /api/merchant/invoices/:slug`, `POST .../campaigns`, `POST .../cancel`, `POST .../rewards/:id/paid`. Public: `GET /api/invoices/:slug`, `POST /api/invoices/:slug/routes`, `POST /api/invoices/:slug/contributions`. Contributions then use the existing `/api/requests/:slug/attempts` and `/api/attempts/:id/...`. Contribution requests are hidden from the merchant's plain payment-link list.
+
+### How to test it
+
+1. Run migration 0004 (or `REPOSITORY=memory` locally), start the server and web app, and connect a wallet.
+2. **Merchant → Smart Checkout → New invoice** → sign in → create a $200 invoice (e.g. USDC on Base, your address), optionally with an incentive → copy the link.
+3. Open the link in other browsers or wallets (Solana, EVM, NEAR). Enter a share → **Find my best way to pay** → pick a route → **Contribute** → approve in the wallet.
+4. Watch funding progress: shares show "Waiting", then "Processing", then "Confirmed". Only confirmed money moves the bar. When confirmed contributions reach $200 the invoice shows "Paid in full".
+5. As the merchant, open the invoice to see rewards owed, record a reward transfer, or cancel.
+6. Automated: `npm test` (342 tests; invoice rules in `shared/test/invoice.test.ts`, the full flow, races, expiry and rewards in `server/test/invoices.test.ts`).
+
+### Known limitations
+
+- Reward transfers are outside the MVP: they are recorded and tracked, not sent.
+- A contribution's share is held for its payment link's lifetime (30 minutes by default) unless it fails or is cancelled earlier.
+- Contributors identify by wallet address only (no accounts). The invoice link is unguessable but public to anyone who has it.
+- Routes are checked for the largest-enough balances in the connected wallets (up to 12 assets per search) and only catalog tokens are considered.
+- Delivery on chains SpendX cannot verify itself is "reported by NEAR Intents".
+
+## The payment engine: NEAR Intents
+
+The Long Tail features sit on a payment engine built earlier on **NEAR Intents (1Click)**. A merchant asks for an exact amount of a token on a chain of their choice;
+a customer pays from whatever token and chain they already hold; NEAR Intents routes and settles the transfer; SpendX tracks it to delivery and, where it can, checks that delivery on the destination chain itself.
+It has three parts: **payment links** (merchant side), **pay with anything** (customer side) and a one-click **Swap** with an optional AI assistant that only proposes and can never sign or send.
+
+### How a payment works
 
 1. **Request.** The merchant creates a request: amount, destination token and chain, recipient address. It is stored with a unique link.
 2. **Choose.** The customer opens the link and picks a source token and chain from the live catalog. Whether a pair is routable is decided by a live quote, never assumed.
@@ -68,62 +313,6 @@ SpendX collapses that into one step for the customer and one guarantee for the m
 
 Nothing is hardcoded to specific chains or tokens. Selectors are built from the 1Click token catalog.
 
-## Architecture
-
-```mermaid
-flowchart LR
-  subgraph Browser["Browser (React + Vite)"]
-    UI["Swap / Pay / Merchant / Activity"]
-    W["Wallet adapters<br/>EVM · Solana (any wallet) · NEAR Connect"]
-  end
-
-  subgraph Server["SpendX server (Node + Express)"]
-    API["REST API"]
-    SVC["Payment service<br/>requests · attempts · state machine"]
-    VER["Delivery verifiers<br/>EVM · Solana"]
-    REC["Reconciler<br/>(every 20 s)"]
-    PROXY["/api/solana-rpc<br/>(read-only proxy)"]
-    AST["AI assistant<br/>(proposes only)"]
-  end
-
-  DB[("Supabase<br/>Postgres")]
-  OC["NEAR Intents<br/>1Click API"]
-  RPC["Chain RPCs<br/>(EVM · Solana)"]
-  NRPC["NEAR RPC"]
-  LLM["Language model<br/>(optional)"]
-
-  UI -->|"/api"| API
-  W -->|"user signs and sends"| RPC
-  W -->|"NEP-141 / NEP-145 reads"| NRPC
-  W -->|"Solana reads"| PROXY
-  API --> SVC
-  SVC --> OC
-  SVC --> DB
-  SVC --> VER
-  VER --> RPC
-  PROXY --> RPC
-  REC --> SVC
-  AST --> LLM
-  API --> AST
-```
-
-### How the pieces fit
-
-| Layer | Where | Responsibility |
-| --- | --- | --- |
-| **Web app** | `web/` | React single-page app. Hash routes (`#/swap`, `#/pay/<slug>`, `#/payments`, `#/activity`, `#/merchant`), live catalog selectors, quote previews, wallet connection, review and status screens. Reads balances from the customer's own wallet in the browser. |
-| **Wallet adapters** | `web/src/wallets/` | One adapter per wallet family behind a common interface (connect, balance, sign message, send deposit). EVM (EIP-6963), Solana (Wallet Standard: Phantom, Solflare, OKX, Backpack and others), NEAR (NEAR Connect). |
-| **Server** | `server/` | Express API, payment service, 1Click client, quote validation, delivery verifiers, reconciler, auth, assistant, security headers. |
-| **Shared logic** | `shared/` | Pure, testable code used by both sides: address validation, base-unit amounts, the payment state machine, quote validation, deposit classification, NEAR and SPL transaction planning. |
-| **Storage** | `supabase/` | Postgres tables `payment_requests` and `payment_attempts`, row level security on, and a unique index that allows only **one live attempt per request**. `REPOSITORY=memory` exists for local development only. |
-
-### Trust boundaries
-
-- **The browser holds no secrets.** It talks to SpendX's own `/api`. Solana reads go through `/api/solana-rpc`, so a private RPC key lives only on the server.
-- **The server never holds user keys.** It builds quotes and records state. It cannot move a user's funds.
-- **The wallet is the only signer.** Every deposit and every sign-in message is approved by the user in their own wallet.
-- **Delivery is confirmed, not assumed.** The payment state machine refuses to show "paid" until delivery is confirmed or honestly labelled as only *reported*.
-
 ### Payment state machine
 
 `awaiting_payment → payment_initiated → source_submitted → processing → destination_confirmed`, with the side exits
@@ -131,9 +320,9 @@ flowchart LR
 A 1Click `SUCCESS` is held in `processing` until delivery is verified; if the destination check disagrees (wrong recipient, too little, wrong asset),
 the payment becomes `needs_review` and is never shown as paid.
 
-## NEAR technologies used, and how
+### NEAR technologies used, and how
 
-### 1. NEAR Intents, 1Click Swap API
+#### 1. NEAR Intents, 1Click Swap API
 
 Base URL `https://1click.chaindefuser.com`. Implemented in `server/src/oneclick.ts` (backend only; the optional partner key goes in the `X-API-Key` header).
 
@@ -146,27 +335,27 @@ Base URL `https://1click.chaindefuser.com`. Implemented in `server/src/oneclick.
 
 Request settings used: `depositType: ORIGIN_CHAIN`, `recipientType: DESTINATION_CHAIN`, `refundType: ORIGIN_CHAIN`, with the payer's address as the refund address.
 
-### 2. Quote signature verification (1Click SDK)
+#### 2. Quote signature verification (1Click SDK)
 
 `@defuse-protocol/one-click-sdk-typescript` provides `verifyQuoteSignature`. SpendX runs it on every live quote, on the untouched API response, and refuses unsigned or invalid quotes.
 
-### 3. Live-quote validation (`shared/src/quote-validation.ts`)
+#### 3. Live-quote validation (`shared/src/quote-validation.ts`)
 
 Before a deposit address is ever shown, SpendX checks the live quote against the request: swap and deposit types, source and destination asset, recipient, refund address,
 exact requested amount, that the quote delivers **at least** the requested amount, that the deposit address and deadline exist, and that the deadline leaves a safe margin. Any mismatch blocks the payment with the reason.
 
-### 4. NEAR Connect and NEP-141 / NEP-145 (paying from a NEAR account)
+#### 4. NEAR Connect and NEP-141 / NEP-145 (paying from a NEAR account)
 
 - **Wallet connection:** `@hot-labs/near-connect` (`web/src/wallets/WalletContext.tsx`), loaded lazily. Users pick HOT, Meteor, Nightly and other NEAR wallets in NEAR Connect's own selector.
 - **Token transfer:** NEP-141 `ft_transfer` with exactly 1 yoctoNEAR attached, signed through the wallet's `signAndSendTransaction`.
 - **Storage registration:** NEP-145. SpendX reads `storage_balance_of` for the deposit address and, if it is not registered, adds a `storage_deposit` action using `storage_balance_bounds().min` in the same approval (`shared/src/near-deposit.ts`, `web/src/wallets/near.ts`).
 - **Reads:** balances and registration status come from NEAR JSON-RPC (default `https://free.rpc.fastnear.com`, override with `VITE_NEAR_RPC_URL`).
 
-### 5. NEAR as a destination
+#### 5. NEAR as a destination
 
 Merchants and swappers can receive on NEAR. Delivery on NEAR cannot be checked independently by SpendX yet, so it is labelled **Delivery reported by NEAR Intents**, with the destination transaction link, never "verified".
 
-### 6. NEAR Intents Explorer and docs
+#### 6. NEAR Intents Explorer and docs
 
 The landing page and status screens link to <https://explorer.near-intents.org> and <https://docs.near-intents.org/>. All numbers on the landing page (network and token counts, the hero quote) come from the live API.
 
@@ -184,6 +373,8 @@ The landing page and status screens link to <https://explorer.near-intents.org> 
 - **Hardened server.** Security headers (frame blocking, `nosniff`, no referrer, HSTS in production, CSP in report-only mode until `CSP_ENFORCE=1`), request body limits, and a production check that refuses to start without `SESSION_SECRET`, `PUBLIC_ORIGIN` and a real database.
 
 ## What works today
+
+This section describes what the code does today. Rows marked *not yet implemented* or *not yet tested with real funds* are exactly that.
 
 Supported wallet families: **Solana, EVM and NEAR**. Merchants can request payment on **any chain in the live catalog**, since receiving needs only an address.
 
@@ -204,10 +395,12 @@ Supported wallet families: **Solana, EVM and NEAR**. Merchants can request payme
 | Independent delivery verification on **EVM and Solana** destinations | Implemented; tested against simulated chain responses (correct, wrong recipient, too little, reverted, not yet visible) and run against live chains |
 | Delivery verification for **NEAR** and other destinations | *Not available*: shown as "reported by NEAR Intents" with the transaction link |
 | AI assistant (swap sentence to a pre-filled card; balance questions; pasted payment links open directly) | Implemented, unit-tested with simulated replies. Works with Anthropic or any OpenAI-compatible endpoint, with an optional fallback model. Hidden unless a key is set |
+| Portfolio Intelligence and the Spendability Index (CoinGecko market and on-chain data, live route checks, Solana wallet discovery) | Implemented; scoring rules unit-tested, CoinGecko and 1Click answers simulated in tests and run against the live APIs |
+| Smart Checkout (group invoices, Universal Payment Solver, merchant incentives) | Implemented; rules, races, expiry and rewards unit-tested. Reward transfers are recorded, not sent |
 | Supabase storage | Required in production (the server refuses `REPOSITORY=memory`). Check a connection with `npm run db:check` |
-| Real mainnet payments end to end | Tx Hashs: 5Ni32Q9eHCsBuYgjaKsbs7WLmktg7NECMDegcFJKbsxArNKfdkH9TQPvAtBv3AoVWrrKeena7HADNjXVN6LDqjdJ, 4e6vU6BPBQ1G2Sy85xtJPcDhUAbydYUrKGGqC52EkAxmkSH1QosGZqEwzZRu2D5rwdwNnVwKQHdMZUiU81uDaM6r |
+| Real mainnet payments end to end | Implemented. Two Solana mainnet transactions are linked under [How Solana is used](#how-solana-is-used) |
 
-150+ unit tests cover the shared logic, server, and wallet adapters (`npm test`, no network needed).
+340+ unit tests cover the shared logic, server, and wallet adapters (`npm test`, no network needed).
 
 ## Run it locally
 
@@ -242,7 +435,7 @@ npm run discover -- --pair "sol:SOL>base:USDC" --amount 1 --addr "svm=<solana ad
 
 ## Configuration
 
-Copy `.env.example` to `.env`. **Never commit `.env`**, and never put a secret in a `VITE_` variable: those are bundled into public JavaScript.
+Copy [`.env.example`](.env.example) to `.env`. **Never commit `.env`**, and never put a secret in a `VITE_` variable: those are bundled into public JavaScript.
 
 ### Email alerts
 
@@ -260,7 +453,7 @@ How it behaves: a merchant adds an email on the Merchant tab and confirms it wit
 | --- | --- | --- |
 | `SESSION_SECRET` | Yes | At least 32 random characters. Signs sign-in challenges and sessions. |
 | `PUBLIC_ORIGIN` | In production | The https address people open SpendX at (no path, no trailing slash). Written into the wallet sign-in message. |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | In production | Database. Run the files in `supabase/migrations/` in order (`0001`, `0002`, `0003`). The service-role key is server only. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | In production | Database. Run the files in `supabase/migrations/` in order (`0001` to `0004`). The service-role key is server only. |
 | `REPOSITORY` | No | `memory` for local development only (data resets on restart). Default is Supabase. |
 | `SOLANA_RPC_URL` | No | Solana RPC for delivery checks **and** the `/api/solana-rpc` proxy the browser uses. A keyed URL (for example Helius) belongs here, never in a `VITE_` variable. |
 | `RPC_URL_<CHAIN>` | No | Per-chain RPC for delivery checks, for example `RPC_URL_BASE`. EVM chains default to viem's public RPC. |
@@ -268,7 +461,8 @@ How it behaves: a merchant adds an email on the Merchant tab and confirms it wit
 | `FEE_RECIPIENT` | To earn | The NEAR Intents account that receives SpendX's fee (for example `yourname.near`). Nothing is charged until this and a fee below are set. |
 | `SWAP_FEE_BPS`, `PAYMENT_FEE_BPS` | To earn | What SpendX wants to **keep** on a swap and on a merchant payment, in basis points (25 = 0.25%). Default 0. |
 | `FEE_REFERRAL` | No | Partner tag sent to 1Click so volume is attributed to you (lowercase, default `spendx` once fees are on). |
-| `COINGECKO_API_KEY` | No | Free demo key from CoinGecko. Chain and token logos are fetched from CoinGecko by the server and cached for 12 hours; without a key the public rate limit applies. Anything CoinGecko lacks falls back to the PNGs in `web/public/icons`, then a letter disc. |
+| `COINGECKO_API_KEY` | For full data | CoinGecko API key (hackathon Analyst key: <https://tally.so/r/4arjxO>, free until 31 Dec 2026). Used for market and on-chain data, the price chart, logos (cached 12 hours) and local-currency rates. Without a key the public rate limit applies and some data may be *not measured*. Server only. |
+| `COINGECKO_BASE_URL` | With an Analyst or paid key | `https://pro-api.coingecko.com/api/v3`. The server sends `x-cg-pro-api-key` for a pro URL and `x-cg-demo-api-key` otherwise. Leave unset for a Demo key. |
 | `ONECLICK_BASE_URL` | No | Override the 1Click API base URL. |
 | `EMAIL_API_KEY`, `EMAIL_FROM` | For alerts | Turns on merchant email alerts (both are needed). `EMAIL_FROM` is the address alerts are sent from. See [Email alerts](#email-alerts). |
 | `EMAIL_PROVIDER` | No | `brevo` (default) or `resend`. |
@@ -382,7 +576,7 @@ Only if you set `FEE_RECIPIENT`: run `npm run fee:check` as shown under [Revenue
 ### Real funds (mainnet, small amounts)
 
 NEAR Intents has **no testnet**, so a real payment uses real tokens. Use about 1 USDC and a recipient address you control.
-Not yet recorded end to end; this section will be updated with real transaction hashes.
+Mainnet transactions from earlier runs are linked under [How Solana is used](#how-solana-is-used).
 
 7. Click **Continue to final quote**. *Expected:* a Final quote card with the exact amount, deposit address, your refund address and a countdown. Nothing is sent yet.
 8. Click **Approve in wallet and pay ...** and approve. *Expected:* your wallet shows one transfer to the deposit address, then the status page opens.
@@ -413,93 +607,11 @@ Dockerfile one-container build; vercel.json for the split deployment
 NEAR Intents has no testnet. Real payments mean mainnet with small amounts and gas on the source chain. Dry quotes are free.
 The app never signs or sends a transaction without an explicit approval in the user's own wallet.
 
-## Hackathon disclosure
+## Disclosure
 
-- Built during NEAR HACKATHON (2026-11-01 to 2026-11-14). No pre-hackathon code.
-- UI/UX design: supplied by the team as a Figma Make export (a cross-chain transfer interface). Its layout, palette and typography are implemented in plain CSS and React; its placeholder content (mock routes, canned assistant replies and portfolio figures) was deliberately not used.
-- Libraries: React, Vite, viem, @solana/web3.js, @hot-labs/near-connect, Express, @supabase/supabase-js, @defuse-protocol/one-click-sdk-typescript. Fonts: DM Sans and Manrope (Google Fonts).
-
-## Portfolio Intelligence & the Spendability Index
-
-The Portfolio page has two views: **Holdings** (as before) and **Intelligence**. Intelligence answers: *how practical is what I hold for spending through SpendX?* It keeps four things separate: what is in the wallet, what SpendX (NEAR Intents 1Click) lists, what has a working route right now, and how healthy the market is.
-
-### What it does
-
-- **Independent Solana discovery.** After a scan, a connected Solana wallet is asked for native SOL and every classic SPL token account (read-only through the existing RPC proxy: no signing, no wallet prompt). Accounts of one mint are added up, zero balances dropped. Tokens SpendX does not list appear under "Also in your wallet" on Holdings and in the Intelligence table, but never in a payment or swap selector (those still read only the 1Click catalog).
-- **Not a complete inventory.** Token-2022 tokens are not scanned and the page says so. EVM and NEAR still use the catalog scan; the inventory model (`shared/src/wallet-inventory.ts`) is built so discovery can be added for them later.
-- **Identity is network + contract/mint**, never a symbol. Support is matched by that key against the live catalog (`supported` / `unsupported` / `unknown` when the catalog failed to load).
-- **Unlisted tokens are treated as untrusted.** Only CoinGecko-listed tokens get a logo; others are badged "Unverified", and an unlisted token's price is ignored below $25,000 of pool liquidity so a fake pool cannot inflate your total.
-- **Route checks** use dry quotes (`PaymentService.previewSwap`): same-chain USDC (or USDT), plus USDC on Solana when a Solana wallet is connected. No funds move, nothing is stored, the payment flow is untouched. A quote is treated as expired after 2 minutes. An "amount too small" answer is *no verdict*, not "no route".
-- The existing hero total and chart are unchanged. Tokens outside the catalog are shown separately and are not in that total. The chart is captioned as price movement of today's holdings (not past balances, no deposits/withdrawals). 24h and 7d only; 30-day is not implemented.
-
-### Spendability Index (0-100)
-
-All weights and thresholds live in `SPENDABILITY_CONFIG` (`shared/src/spendability.ts`).
-
-| Component | Weight | How it is measured |
-|---|---:|---|
-| SpendX route | 35% | live quote works = 100; listed but quote failed = 0; not in catalog = 0; not checked / no verdict = not measured |
-| Conversion efficiency | 10% | what the live quote loses to fees and slippage (1 - USD out / USD in): 0.5% or less = 100, 5% or more = 0. Needs a working quote |
-| Market liquidity | 20% | on-chain pool reserves ÷ amount to spend, log scale: 10x = 0, 1000x = 100 |
-| Price stability | 20% | daily volatility = stdev of hourly log returns over 7 days × √24: 0.1% = 100, 8% = 0 (needs 48+ points) |
-| Trading activity | 15% | 24h volume, log scale: $50k = 0, $50M = 100; capped at 60 if volume is over 2x market cap |
-
-A component that cannot be measured is **not measured** (never 0 or 100); the others are re-weighted, and the page shows the share of weights measured plus a confidence label (high ≥ 85%, medium ≥ 55%). Conversion cost only counts as missing when a route works. Every asset also gets a **market-only score**, so a great market never hides a missing route. `spendable` is true only with a working live quote. The **portfolio score** is the value-weighted score of spendable assets with at least 60% of weights measured; unsupported assets never count. The explanation sentence is generated from the measured components only.
-
-### Endpoints
-
-CoinGecko (key stays on the server, header only; documented in the Demo API reference, so a free key should work, but verify with yours):
-- `GET /onchain/networks/{network}/tokens/multi/{addresses}`: price, 24h volume, pool reserves, name/symbol/icon (30 addresses per call)
-- `GET /coins/markets?ids=…&sparkline=true`: 24h change, market volume/cap, 7 days of hourly prices
-
-1Click: `POST /v0/quote` (dry), already used by the swap preview; the token catalog via `/api/catalog`.
-
-New SpendX endpoints: `POST /api/intelligence/market`, `POST /api/intelligence/routes` (both rate-limited, validated). The market server spaces CoinGecko calls (~2.2 s), caches 5 min, backs off 60 s on a 429, and serves the last good copy marked stale on errors. No new environment variables and no database changes.
-
-Attribution shown on the page: "Data by CoinGecko API".
-
-## Collaborative Smart Checkout (group invoices)
-
-Several people pay one merchant invoice with different tokens, wallets and networks. Merchant: the **Smart Checkout** tab inside **Merchant** (`#/invoices`), next to Payment links. Contributors open the shared link (`#/invoice/<id>`).
-
-### How it works (and why it is safe)
-
-- An invoice is a **USD target** (`total_usd_cents`, integer cents), settled in one catalog token to one address.
-- Every contribution is its **own ordinary exact-output NEAR Intents payment**, created as a normal payment request and sent **straight to the merchant's address**. SpendX never holds funds and uses no new smart contract. Quoting, signing, status checks, refunds and the background reconciler are the existing payment engine, unchanged.
-- A contribution counts **only when its destination transfer is confirmed** (`destination_confirmed`, not a verification mismatch). The state is derived on the server from the payment engine's attempt records; nothing a browser sends can mark money as received. Each contribution shows whether delivery was **verified** by SpendX on the destination chain or only **reported** by NEAR Intents.
-- **No over-funding.** A database trigger (`invoice_capacity_guard`) locks the invoice row and rejects a contribution that would push active shares above the total, so two people racing for the last dollars cannot both win. Shares of failed, refunded, cancelled or expired contributions are released and can be taken by someone else. In the rare case a late deposit lands after its share was reused, the extra is shown as "overpaid" for the merchant to refund.
-- **Completion.** An invoice becomes `completed` (with an `invoice_settlements` row) only when confirmed contributions reach the total, never on reserved or in-flight money. Expiry is derived: an expired invoice with confirmed payments is "partially funded" (those payments already reached the merchant; nothing is pending to refund), with none it is "expired". Cross-chain contributions are not atomic; each has its own status.
-- **Valuation.** Each contribution records the settlement token's USD price, its source and its time. CoinGecko is used first; the 1Click catalog price is the fallback. If the two disagree by more than 10%, nothing is created. Token amounts round up so the merchant is never short. These are valuations, never execution quotes.
-- **Universal Payment Solver.** On the checkout page, SpendX reads the contributor's connected wallets, keeps only tokens in the 1Click catalog with enough balance, asks NEAR Intents for a real **dry quote** for each, and ranks them by estimated cost. Unsupported assets are never shown as payment options. CoinGecko prices are shown beside each quote as a labelled estimate. The final quote is locked when the contributor continues, and they approve it in their own wallet.
-- **Solana.** Solana wallets connect, show SOL and SPL balances, get quotes and sign through the existing adapter. Contributions reconcile by transaction signature and the NEAR Intents status, as for any SpendX payment.
-
-### Incentives ("bounties")
-
-Merchants can offer a **percentage back** or a **fixed cashback**, limited to a source token/network, a minimum contribution, a total budget and an expiry. Eligibility is shown before paying and is **re-checked on the server against the verified payment** (the source token actually used) once the contribution is confirmed; a contribution that began while an offer was live keeps it. Budgets are enforced and the best eligible offer wins.
-
-Rewards are **recorded obligations of the merchant**, shown as "pending". SpendX does not hold or send rewards. A reward only shows "paid" after the merchant records a transfer hash, which SpendX does not verify. Nothing is advertised as guaranteed.
-
-### Database migration
-
-Run `supabase/migrations/0004_collaborative_invoices.sql` in the Supabase SQL editor (after 0001-0003). It adds `invoices`, `invoice_contributions`, `incentive_campaigns`, `reward_records` and `invoice_settlements` (RLS on, no policies: server only) and the capacity trigger. It alters no existing table.
-
-### Endpoints
-
-Merchant (signed in): `POST/GET /api/merchant/invoices`, `GET /api/merchant/invoices/:slug`, `POST .../campaigns`, `POST .../cancel`, `POST .../rewards/:id/paid`. Public: `GET /api/invoices/:slug`, `POST /api/invoices/:slug/routes`, `POST /api/invoices/:slug/contributions`. Contributions then use the existing `/api/requests/:slug/attempts` and `/api/attempts/:id/...`. Contribution requests are hidden from the merchant's plain payment-link list.
-
-### How to test it
-
-1. Run migration 0004 (or `REPOSITORY=memory` locally), start the server and web app, and connect a wallet.
-2. **Merchant → Smart Checkout → New invoice** → sign in → create a $200 invoice (e.g. USDC on Base, your address), optionally with an incentive → copy the link.
-3. Open the link in other browsers or wallets (Solana, EVM, NEAR). Enter a share → **Find my best way to pay** → pick a route → **Contribute** → approve in the wallet.
-4. Watch funding progress: shares show "Waiting", then "Processing", then "Confirmed". Only confirmed money moves the bar. When confirmed contributions reach $200 the invoice shows "Paid in full".
-5. As the merchant, open the invoice to see rewards owed, record a reward transfer, or cancel.
-6. Automated: `npm test` (342 tests; invoice rules in `shared/test/invoice.test.ts`, the full flow, races, expiry and rewards in `server/test/invoices.test.ts`).
-
-### Known limitations
-
-- Reward transfers are outside the MVP: they are recorded and tracked, not sent.
-- A contribution's share is held for its payment link's lifetime (30 minutes by default) unless it fails or is cancelled earlier.
-- Contributors identify by wallet address only (no accounts). The invoice link is unguessable but public to anyone who has it.
-- Routes are checked for the largest-enough balances in the connected wallets (up to 12 assets per search) and only catalog tokens are considered.
-- Delivery on chains SpendX cannot verify itself is "reported by NEAR Intents".
+- **Hackathon history.** SpendX began as an entry to the NEAR hackathon (2026-11-01 to 2026-11-14). The features entered in Long Tail are listed under [What was built for this hackathon](#what-was-built-for-this-hackathon).
+- **UI/UX design** was supplied by the team as a Figma Make export (a cross-chain transfer interface). Its layout, palette and typography are implemented in plain CSS and React; its placeholder content (mock routes, canned assistant replies and portfolio figures) was deliberately not used.
+- **Data.** Market and on-chain data: **Data by [CoinGecko API](https://www.coingecko.com/en/api)**. Routes and settlement: NEAR Intents 1Click. SpendX is not affiliated with or endorsed by CoinGecko, Solana Foundation or Superteam.
+- **Not financial advice.** Spendability scores describe how practical an asset is to spend, from the data above. They are not recommendations to buy, sell or hold anything.
+- **Libraries:** React, Vite, viem, @solana/web3.js, @hot-labs/near-connect, Express, @supabase/supabase-js, @defuse-protocol/one-click-sdk-typescript. Fonts: DM Sans and Manrope (Google Fonts).
+- **Keys.** No API key is committed. `.env` is git-ignored and `.env.example` holds placeholders only.
