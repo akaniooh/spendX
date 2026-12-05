@@ -58,7 +58,9 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 // Official artwork supplied for these networks and tokens lives in web/public/icons (square PNGs, already round).
 // Anything not listed falls back to a coloured disc with a letter. To add one, drop `<name>.png` in that folder and list it here.
 const CHAIN_IMAGES: Record<string, string> = { eth: 'eth', base: 'base', sol: 'sol', near: 'near', btc: 'btc', op: 'op', pol: 'pol', arb: 'arb', avax: 'avax', bsc: 'bnb', gnosis: 'gnosis', scroll: 'scroll', aptos: 'aptos', bera: 'bera', monad: 'monad', plasma: 'plasma', xlayer: 'xlayer', dash: 'dash', qtc: 'qtc', prl: 'prl', movement: 'movement', move: 'movement', hypercore: 'hypercore', hyperliquid: 'hypercore', hyperevm: 'hypercore', hype: 'hypercore', hood: 'hood', robinhood: 'hood', fogo: 'fogo', abs: 'abs', abstract: 'abs', ton: 'ton', sui: 'sui', tron: 'tron', doge: 'doge', ltc: 'ltc', xrp: 'xrp', zec: 'zec', stellar: 'stellar', starknet: 'starknet', cardano: 'cardano', bch: 'bch', aleo: 'aleo', miden: 'miden', adi: 'adi' };
-const TOKEN_IMAGES: Record<string, string> = { ETH: 'eth', WETH: 'eth', SOL: 'sol', NEAR: 'near', WNEAR: 'near', USDC: 'usdc', USDT: 'usdt', BTC: 'btc', WBTC: 'btc', OP: 'op', POL: 'pol', MATIC: 'pol', ARB: 'arb', AVAX: 'avax', WAVAX: 'avax', BNB: 'bnb', WBNB: 'bnb', GNO: 'gnosis', APT: 'aptos', BERA: 'bera', WBERA: 'bera', MON: 'monad', WMON: 'monad', XPL: 'plasma', WXPL: 'plasma', OKB: 'xlayer', DASH: 'dash', HYPE: 'hypercore', WHYPE: 'hypercore', MOVE: 'movement', QTC: 'qtc', PRL: 'prl', FOGO: 'fogo', TON: 'ton', SUI: 'sui', TRX: 'tron', DOGE: 'doge', LTC: 'ltc', XRP: 'xrp', ZEC: 'zec', XLM: 'stellar', STRK: 'starknet', ADA: 'cardano', BCH: 'bch', ALEO: 'aleo', MIDEN: 'miden', ADI: 'adi' };
+const TOKEN_IMAGES: Record<string, string> = { ETH: 'eth', WETH: 'eth', SOL: 'sol', NEAR: 'near', WNEAR: 'near', USDC: 'usdc', USDT: 'usdt', BTC: 'btc', WBTC: 'btc', OP: 'op', POL: 'pol', MATIC: 'pol', ARB: 'arb', AVAX: 'avax', WAVAX: 'avax', BNB: 'bnb', WBNB: 'bnb', GNO: 'gnosis', APT: 'aptos', BERA: 'bera', WBERA: 'bera', MON: 'monad', WMON: 'monad', XPL: 'plasma', WXPL: 'plasma', OKB: 'xlayer', DASH: 'dash', HYPE: 'hypercore', WHYPE: 'hypercore', MOVE: 'movement', QTC: 'qtc', PRL: 'prl', FOGO: 'fogo', TON: 'ton', SUI: 'sui', TRX: 'tron', DOGE: 'doge', LTC: 'ltc', XRP: 'xrp', ZEC: 'zec', XLM: 'stellar', STRK: 'starknet', ADA: 'cardano', BCH: 'bch', ALEO: 'aleo', MIDEN: 'miden', ADI: 'adi', JUP: 'jup', WIF: 'wif' };
+// Tokens whose supplied artwork should win over the CoinGecko logo.
+const LOCAL_FIRST = new Set(['JUP', 'WIF']);
 const iconUrl = (name: string) => `/icons/${name}.png`;
 
 /** Tries each image in turn (CoinGecko logo, then our own PNG); when none loads it shows the coloured letter disc. */
@@ -82,7 +84,8 @@ export function ChainIcon({ chain, small = false }: { chain: string; small?: boo
 export function TokenIcon({ symbol, chain, small = false, plain = false }: { symbol: string; chain: string; small?: boolean; plain?: boolean }) {
   const maps = useIconMaps();
   const local = TOKEN_IMAGES[symbol.toUpperCase()];
-  const sources = plain ? [] : iconSources(maps.tokens[symbol.toUpperCase()], local ? iconUrl(local) : undefined);
+  const sym = symbol.toUpperCase();
+  const sources = plain ? [] : (LOCAL_FIRST.has(sym) && local ? [iconUrl(local), ...iconSources(maps.tokens[sym])] : iconSources(maps.tokens[sym], local ? iconUrl(local) : undefined));
   return <Logo key={sources.join('|')} kind="token" sources={sources} small={small} bg={tokenColor(symbol, chain)} mark={tokenMark(symbol)} />;
 }
 

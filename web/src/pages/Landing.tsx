@@ -171,6 +171,8 @@ const FAQ = [
   { q: 'What is SpendX?', a: 'SpendX is a cross-chain app that lets you swap, send and receive crypto across {networks} networks and {tokens} tokens in a single click. It is built on NEAR Intents, so you choose the outcome and the network handles the route.' },
   { q: 'What is NEAR Intents?', a: 'NEAR Intents is the network that quotes, routes and settles every swap. You sign what you want to happen, solvers compete to fill it, and the result is delivered to the address and chain you chose.' },
   { q: 'How do payment links work?', a: 'Ask for an exact amount on the network you prefer and share the link. Your customer opens it, connects a wallet and pays with whatever they hold. You follow the status, and you are paid in the token and on the chain you chose.' },
+  { q: 'What is Smart Checkout?', a: 'Smart Checkout lets several people pay one invoice together. The merchant creates it and shares the link, and each person pays their share with the crypto they already hold. The merchant receives a single settlement in the stablecoin they chose, and can offer a capped reward to steer which asset people pay with.' },
+  { q: 'What is the Spendability Index?', a: 'A score from 0 to 100 for each asset in your wallet, showing how practical it is to spend through SpendX. It weighs route access, conversion cost, liquidity, price stability and data confidence, using live NEAR Intents quotes and CoinGecko market data, and every point shows the number behind it. It measures how easy an asset is to spend, not whether it is a good investment.' },
   { q: 'Which networks and tokens are supported?', a: 'Everything in the Networks list on this page, read live from the NEAR Intents catalog. When you pay, tokens that are not supported are greyed out with the reason.' },
   { q: 'Do I need gas on the destination chain?', a: 'You need a little of the coin of the network you pay from, to cover your wallet\'s normal transfer fee. A live quote shows the estimated cost, the guaranteed minimum you receive and the estimated time before you commit.' },
   { q: 'What happens if a swap cannot be completed?', a: 'It is refunded to the address you paid from, and SpendX shows the refund on the payment.' },
@@ -225,6 +227,82 @@ function PaymentDemo() {
         ))}
       </div>
       <p key={`${r}-${p}`} className="lp-pl-result"><span><Icon name="check" size={14} /></span><span>They pay with <b>{pay.symbol} on {pay.chainName}</b>. You receive <b>250.00 {recv.symbol} on {recv.chainName}</b>.</span></p>
+    </div>
+  );
+}
+
+/* ---------- Portfolio Intelligence demo ---------- */
+
+/** Illustration only, labelled SAMPLE: the numbers are invented to show the layout. The real score is calculated in the app from live routes and market data. */
+const SAMPLE_ASSETS: { symbol: string; chain: string; score: number | null; label: string; tone: 'high' | 'good' | 'off' }[] = [
+  { symbol: 'SOL', chain: 'sol', score: 95, label: 'High', tone: 'high' },
+  { symbol: 'WIF', chain: 'sol', score: 77, label: 'Good', tone: 'good' },
+  { symbol: 'JUP', chain: 'sol', score: null, label: 'Unsupported', tone: 'off' },
+];
+
+function IntelligenceDemo() {
+  const r = 78, C = 2 * Math.PI * r, arc = C * 0.75;
+  return (
+    <div className="lp-pl-card lp-ix-card lp-reveal" style={idx(1)} aria-label="Example spending readiness">
+      <div className="lp-ix-top"><strong>Spending readiness</strong><span className="lp-demo-tag">SAMPLE WALLET</span></div>
+      <div className="lp-ix-body">
+        <div className="lp-ix-gauge">
+          <svg viewBox="0 0 200 200" aria-hidden="true">
+            <circle className="t" cx="100" cy="100" r={r} strokeDasharray={`${arc} ${C}`} transform="rotate(135 100 100)" />
+            <circle className="f" cx="100" cy="100" r={r} strokeDasharray={`${arc * 0.77} ${C}`} transform="rotate(135 100 100)" />
+          </svg>
+          <div><strong>77</strong><span>out of 100</span></div>
+        </div>
+        <div className="lp-ix-stats">
+          <div><small>Spendable now</small><strong>83%</strong></div>
+          <div><small>No route yet</small><strong>4 assets</strong></div>
+          <div className="wide"><small>Ready to spend</small><strong>$18,323.42</strong></div>
+        </div>
+      </div>
+      <ul className="lp-ix-list">
+        {SAMPLE_ASSETS.map((a) => (
+          <li key={a.symbol}>
+            <TokenIcon symbol={a.symbol} chain={a.chain} /><b>{a.symbol}</b>
+            <i className="lp-ix-meter"><u className={a.tone} style={{ width: `${a.score ?? 0}%` }} /></i>
+            <span className="lp-ix-score">{a.score ?? '–'}</span>
+            <span className={`lp-ix-pill ${a.tone}`}><Icon name={a.tone === 'off' ? 'xCircle' : 'check'} size={13} />{a.label}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="lp-swap-note">Sample wallet for illustration. Your own score comes from live routes and market data.</p>
+    </div>
+  );
+}
+
+/* ---------- Smart Checkout demo ---------- */
+
+const SAMPLE_PAYERS: { name: string; symbol: string; chain: string; chainName: string; usd: string; reward?: string }[] = [
+  { name: 'Alex', symbol: 'SOL', chain: 'sol', chainName: 'Solana', usd: '$50.00', reward: '$1.50 reward' },
+  { name: 'David', symbol: 'USDC', chain: 'sol', chainName: 'Solana', usd: '$40.00' },
+  { name: 'Sarah', symbol: 'ETH', chain: 'base', chainName: 'Base', usd: '$60.00' },
+];
+
+/** Illustration only, labelled SAMPLE INVOICE. */
+function InvoiceDemo() {
+  return (
+    <div className="lp-pl-card lp-inv-card lp-reveal" style={idx(1)} aria-label="Example shared invoice">
+      <div className="lp-ix-top"><span className="lp-label">Payment request</span><span className="lp-inv-status"><Icon name="clock" size={13} />Partially funded</span></div>
+      <span className="lp-inv-title">Laptop purchase</span>
+      <div className="lp-inv-total">$200.00</div>
+      <p className="lp-inv-by">Requested by Tech Store, paid out in USDC on Base</p>
+      <div className="lp-inv-progress"><div><b>Funding progress</b><b>75% funded</b></div><i><u style={{ width: '75%' }} /></i></div>
+      <div className="lp-inv-split"><div><small>Contributed</small><strong>$150.00</strong></div><div><small>Remaining</small><strong>$50.00</strong></div></div>
+      <ul className="lp-inv-payers">
+        {SAMPLE_PAYERS.map((p) => (
+          <li key={p.name}>
+            <TokenIcon symbol={p.symbol} chain={p.chain} />
+            <div><strong>{p.name}</strong><small>{p.symbol} · {p.chainName}{p.reward ? ` · ${p.reward}` : ''}</small></div>
+            <div className="r"><strong>{p.usd}</strong><small><Icon name="check" size={12} />Confirmed</small></div>
+          </li>
+        ))}
+      </ul>
+      <p className="lp-inv-reward"><Icon name="heart" size={16} />3% off for contributions paid with SOL on Solana</p>
+      <p className="lp-swap-note">Sample invoice for illustration. Names and amounts are made up.</p>
     </div>
   );
 }
@@ -360,6 +438,20 @@ export function Landing() {
         </div>
       </section>
 
+      <section className="lp-section lp-pl lp-flip" id="intelligence">
+        <div className="lp-pl-copy lp-reveal">
+          <Badge>Portfolio intelligence</Badge>
+          <h2>Know what you can actually spend.</h2>
+          <ul>
+            <li><span><Icon name="bars" size={18} /></span><div><strong>A Spendability Index from 0 to 100</strong><small>Every asset is scored on route access, conversion cost, liquidity, price stability and data confidence, and every point shows the number behind it.</small></div></li>
+            <li><span><Icon name="route" size={18} /></span><div><strong>Spendable versus stuck</strong><small>See how much of your wallet you can spend today, and which tokens trade well but have no route yet.</small></div></li>
+            <li><span><Icon name="wallet" size={18} /></span><div><strong>Your whole wallet, not just our list</strong><small>Solana tokens you hold are discovered and priced where a market exists, including the ones SpendX cannot route.</small></div></li>
+          </ul>
+          <a className="lp-primary" href="#/portfolio">See Portfolio Intelligence</a>
+        </div>
+        <IntelligenceDemo />
+      </section>
+
       <section className="lp-section lp-pl" id="payments">
         <div className="lp-pl-copy lp-reveal">
           <Badge>Payment links</Badge>
@@ -372,6 +464,23 @@ export function Landing() {
           <a className="lp-primary" href="#/merchant">Create a payment link</a>
         </div>
         <PaymentDemo />
+      </section>
+
+      <section className="lp-section lp-pl lp-flip" id="smart-checkout">
+        <div className="lp-pl-copy lp-reveal">
+          <Badge>Smart Checkout</Badge>
+          <h2>One bill. Everyone’s crypto.</h2>
+          <ul>
+            <li><span><Icon name="heart" size={18} /></span><div><strong>Pay together</strong><small>Share one invoice link. Friends, colleagues or customers each chip in with whatever crypto they hold.</small></div></li>
+            <li><span><Icon name="coins" size={18} /></span><div><strong>Think in dollars</strong><small>Contributors enter an amount in USD, see the lowest-cost asset to pay with and review every fee before approving.</small></div></li>
+            <li><span><Icon name="zap" size={18} /></span><div><strong>Rewards that steer payments</strong><small>Merchants can offer a discount on a chosen asset, with a budget cap and the maximum cost shown up front.</small></div></li>
+          </ul>
+          <div className="lp-actions">
+            <a className="lp-primary" href="#/invoices">Try Smart Checkout</a>
+            <a className="lp-secondary" href="#/invoices">Join a payment</a>
+          </div>
+        </div>
+        <InvoiceDemo />
       </section>
 
       <section className="lp-section lp-audience">

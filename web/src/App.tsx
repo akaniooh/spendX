@@ -10,6 +10,8 @@ import { Swap } from './pages/Swap.tsx';
 import { Activity } from './pages/Activity.tsx';
 import { Portfolio } from './pages/Portfolio.tsx';
 import { Payments } from './pages/Payments.tsx';
+import { Invoices } from './pages/Invoices.tsx';
+import { InvoiceCheckout } from './pages/InvoiceCheckout.tsx';
 import { WalletProvider } from './wallets/WalletContext.tsx';
 
 function useHashRoute(): Route {
@@ -34,6 +36,8 @@ export default function App() {
     case 'portfolio': page = <Portfolio />; break;
     case 'activity': page = <Activity />; break;
     case 'merchant': page = <Merchant />; break;
+    case 'invoices': page = <Invoices />; break;
+    case 'invoice': page = <InvoiceCheckout key={route.slug} slug={route.slug} />; break;
     default: page = <section className="page-head"><h1>Page not found</h1><p><a className="link" href="#/">Go to SpendX home</a></p></section>;
   }
   return <WalletProvider><Layout route={route}>{page}</Layout></WalletProvider>;

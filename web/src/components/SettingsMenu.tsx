@@ -8,6 +8,7 @@ import { useSettings } from '../settings/SettingsContext.tsx';
 import type { SettingsView } from '../settings/SettingsContext.tsx';
 import { AlertsPanel } from './AlertsPanel.tsx';
 import { Icon } from './Icon.tsx';
+import { CoinGeckoCredit } from './CoinGeckoCredit.tsx';
 import type { IconName } from './Icon.tsx';
 
 type View = SettingsView;
@@ -64,7 +65,7 @@ export function SettingsMenu() {
   if (view === 'currency') {
     body = (
       <>
-        <p className="set-note">Shown on your Portfolio. Payments and swaps always show USD, the currency they settle in.</p>
+        <p className="set-note">Shown on your Portfolio. Payments and swaps always show USD, the currency they settle in. Exchange rates: <CoinGeckoCredit />.</p>
         {ratesStatus === 'unavailable' && <p className="set-note warn">Exchange rates are unavailable right now, so amounts still show in USD.</p>}
         <ul className="set-list">
           {CURRENCIES.map((c) => (

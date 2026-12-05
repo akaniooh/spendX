@@ -6,6 +6,7 @@ import { errorMessage } from '../lib/errors.ts';
 import { safeExplorerUrl, txUrl } from '../lib/explorer.ts';
 import { mmss, secondsLeft, useNow } from '../lib/hooks.ts';
 import { Skeleton } from './Icon.tsx';
+import { BackLink } from './BackLink.tsx';
 
 const STEPS: { state: AttemptView['state']; label: string }[] = [
   { state: 'awaiting_payment', label: 'Awaiting payment' },
@@ -47,6 +48,7 @@ export function AttemptTracker({ id }: { id: string }) {
   if (!data) {
     return (
       <>
+        <BackLink fallback="#/activity" />
         <section className="page-head"><h1>Status</h1></section>
         <section className="column"><div className="card">
           {err ? <p className="inline-error">{err}</p> : (
@@ -64,6 +66,7 @@ export function AttemptTracker({ id }: { id: string }) {
 
   return (
     <>
+    <BackLink fallback="#/activity" />
     <section className="page-head"><h1>{r?.kind === 'swap' ? 'Swap' : 'Payment'} status</h1></section>
     <div className="column stack">
       <div className="card">

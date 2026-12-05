@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { MerchantTabs } from '../components/MerchantTabs.tsx';
 import { api } from '../lib/api.ts';
 import type { AttemptView, CatalogChain, CatalogToken, RequestView } from '../lib/types.ts';
 import { chainLabel, formatTokenPrice, shortAddr, tokenOptionLabel } from '../lib/labels.ts';
@@ -190,7 +191,7 @@ function CreateRequest({ token, chains, stats, onCreated }: { token: string; cha
   );
 }
 
-function History({ data, err }: { data: MerchantData | null; err: string | null }) {
+function LinksList({ data, err }: { data: MerchantData | null; err: string | null }) {
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
 
@@ -198,54 +199,42 @@ function History({ data, err }: { data: MerchantData | null; err: string | null 
     status === 'cancelled' ? <span className="badge bad">Cancelled</span>
     : status === 'expired' ? <span className="badge bad">Expired</span>
     : a ? <span className={`badge ${a.state === 'destination_confirmed' ? 'ok' : a.terminal ? 'bad' : ''}`}>{a.stateLabel}</span>
-    : <span className="badge">{status === 'paid' ? 'Paid' : 'No payment yet'}</span>;
+    : <span className="badge">{status === 'paid' ? 'Paid' : 'Open'}</span>;
 
   const copy = async (slug: string) => {
     try { await navigator.clipboard.writeText(linkFor(slug)); setCopiedSlug(slug); setTimeout(() => setCopiedSlug((c) => (c === slug ? null : c)), 2000); }
     catch { setActionErr('Could not copy. Select the link and copy it manually.'); }
   };
 
+  const rows = data ? [...data.requests].sort((x, y) => +new Date(y.request.createdAt) - +new Date(x.request.createdAt)).slice(0, HISTORY_LIMIT) : [];
   return (
     <div className="m-card m-history">
-      <div className="m-card-head"><div><span className="eyebrow">History</span><h2>Your payment links</h2></div></div>
+      <div className="m-list-head"><h2>Your payment links</h2><p className="muted small">One payer per link, paid in any token and settled in the stablecoin you choose</p></div>
       {!data ? (
         err ? <p className="inline-error">{err}</p> : <><Skeleton w="100%" h="48px" block /><div style={{ height: 'var(--s3)' }} /><Skeleton w="100%" h="48px" block /></>
-      ) : data.requests.length === 0 ? <p className="text-3">No payment requests yet.</p> : (
-        <div className="tablewrap">
-          <table className="m-table">
-            <thead><tr><th>Created</th><th>Amount</th><th>Status</th><th>Details</th></tr></thead>
-            <tbody>
-              {[...data.requests].sort((x, y) => +new Date(y.request.createdAt) - +new Date(x.request.createdAt)).slice(0, HISTORY_LIMIT).map(({ request: r, latestAttempt: a }) => {
-                const active = r.status === 'open';
-                return (
-                  <tr key={r.slug}>
-                    <td data-label="Created">{new Date(r.createdAt).toLocaleString()}</td>
-                    <td data-label="Amount"><span className="m-asset"><TokenIcon symbol={r.destination.symbol} chain={r.destination.blockchain} small />{r.destination.amountFormatted} {r.destination.symbol} <span className="muted">on</span> <ChainIcon chain={r.destination.blockchain} small /><span className="muted">{chainLabel(r.destination.blockchain)}</span></span>{r.description ? <div className="muted">{r.description}</div> : null}</td>
-                    <td data-label="Status">{chip(a, r.status)}</td>
-                    <td data-label="Details">
-                      {active ? (
-                        <span className="row" style={{ gap: 'var(--s1)', alignItems: 'center' }}>
-                          <span className="muted">pending</span>
-                          <button type="button" className="icon-button" style={{ width: 28, height: 28 }} aria-label={copiedSlug === r.slug ? 'Copied' : 'Copy link'} title={copiedSlug === r.slug ? 'Copied' : 'Copy link'} onClick={() => copy(r.slug)}>
-                            <Icon name={copiedSlug === r.slug ? 'check' : 'copy'} size={16} />
-                          </button>
-                        </span>
-                      ) : r.status === 'paid' ? (
-                        <a href={a ? `#/attempt/${a.id}` : '#/activity'}>paid</a>
-                      ) : (
-                        <>
-                          <span className="muted">{r.status === 'expired' ? 'Link expired' : 'Link closed'}</span>
-                          {a ? <>{' '}<a href={`#/attempt/${a.id}`}>Payment</a></> : null}
-                        </>
-                      )}
-                      {active && r.expiresAt ? <div className="muted"><Countdown until={r.expiresAt} /></div> : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+      ) : rows.length === 0 ? <p className="text-3">No payment links yet. Create your first one with the button above.</p> : (
+        <ul className="m-rows">
+          {rows.map(({ request: r, latestAttempt: a }) => {
+            const active = r.status === 'open';
+            return (
+              <li key={r.slug} className="m-row">
+                <div className="m-row-main">
+                  <strong>{r.description || 'Payment link'}</strong>
+                  <span className="muted small">{r.destination.symbol} on {chainLabel(r.destination.blockchain)} · {new Date(r.createdAt).toLocaleDateString()}{active && r.expiresAt ? <> · <Countdown until={r.expiresAt} /></> : null}</span>
+                </div>
+                <span className="m-row-amount"><TokenIcon symbol={r.destination.symbol} chain={r.destination.blockchain} small />{r.destination.amountFormatted} {r.destination.symbol}</span>
+                <span className="m-row-end">
+                  {chip(a, r.status)}
+                  {active ? (
+                    <button type="button" className="icon-button" style={{ width: 28, height: 28 }} aria-label={copiedSlug === r.slug ? 'Copied' : 'Copy link'} title={copiedSlug === r.slug ? 'Copied' : 'Copy link'} onClick={() => copy(r.slug)}>
+                      <Icon name={copiedSlug === r.slug ? 'check' : 'copy'} size={16} />
+                    </button>
+                  ) : a ? <a className="icon-button" style={{ width: 28, height: 28 }} href={`#/attempt/${a.id}`} aria-label="View payment"><Icon name="chevron" size={16} /></a> : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {data && data.requests.length > HISTORY_LIMIT && (
         <p className="m-history-more"><span className="muted small">Showing your {HISTORY_LIMIT} most recent links.</span> <a className="link-button" href="#/activity">View all in Activity <Icon name="chevron" size={16} /></a></p>
@@ -256,7 +245,18 @@ function History({ data, err }: { data: MerchantData | null; err: string | null 
   );
 }
 
-function SignedIn({ token, address, family, onSignOut }: { token: string; address: string; family: string; onSignOut: () => void }) {
+function SmartPromo() {
+  return (
+    <div className="m-card m-promo">
+      <span className="icon-tile"><Icon name="coins" size={22} /></span>
+      <h2>One bill, many payers</h2>
+      <p className="muted">Smart Checkout lets several people pay one invoice together, each with the crypto they already hold, while you receive a single settlement.</p>
+      <a className="cta" href="#/invoices">Open Smart Checkout <Icon name="arrow" size={16} /></a>
+    </div>
+  );
+}
+
+function SignedIn({ token, address, family, creating, onSignOut }: { token: string; address: string; family: string; creating: boolean; onSignOut: () => void }) {
   const [chains, setChains] = useState<CatalogChain[]>([]);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -268,20 +268,24 @@ function SignedIn({ token, address, family, onSignOut }: { token: string; addres
         <p className="text-3 small">Signed in as <span className="mono">{shortAddr(address, 8, 6)}</span> ({family === 'evm' ? 'EVM' : 'Solana'})</p>
         <button className="link" onClick={onSignOut}>Sign out</button>
       </div>
-      {loadErr ? <p className="inline-error">{loadErr}</p> : <CreateRequest token={token} chains={chains} stats={data?.stats ?? null} onCreated={() => setTick((n) => n + 1)} />}
+      {creating
+        ? (loadErr ? <p className="inline-error">{loadErr}</p> : <CreateRequest token={token} chains={chains} stats={data?.stats ?? null} onCreated={() => setTick((n) => n + 1)} />)
+        : <div className="m-grid m-overview"><LinksList data={data} err={err} /><SmartPromo /></div>}
       <AlertsPrompt token={token} address={address} onExpired={onSignOut} />
-      <History data={data} err={err} />
     </div>
   );
 }
 
+
 export function Merchant() {
   const w = useWallets();
+  const [creating, setCreating] = useState(false);
   return (
     <>
-      <section className="page-head"><h1>Payment links</h1></section>
+      <section className="page-head"><h1>Merchant</h1></section>
+      <MerchantTabs current="links" action={w.session ? { label: creating ? 'Back to links' : 'Create a payment link', icon: creating ? 'back' : 'plus', primary: !creating, onClick: () => setCreating(!creating) } : undefined} />
       {w.session
-        ? <SignedIn token={w.session.token} address={w.session.address} family={w.session.family} onSignOut={w.signOut} />
+        ? <SignedIn token={w.session.token} address={w.session.address} family={w.session.family} creating={creating} onSignOut={w.signOut} />
         : <section className="column"><SignIn /></section>}
     </>
   );

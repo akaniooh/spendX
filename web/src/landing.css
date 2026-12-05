@@ -251,6 +251,8 @@
 .lp-footer-col { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); }
 .lp-footer-col a, .lp-footer-col button { padding: 0; color: var(--text-2); background: transparent; border: 0; font-size: var(--fs-small); cursor: pointer; text-align: left; transition: color .15s; }
 .lp-footer-col a:hover, .lp-footer-col button:hover { color: var(--accent); }
+.lp-footer-bottom a { color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; }
+.lp-footer-bottom a:hover { color: var(--text); }
 .lp-footer-bottom { margin-top: var(--s7); padding-top: var(--s5); display: flex; justify-content: space-between; gap: var(--s5); color: var(--text-3); font-size: var(--fs-caption); }
 
 /* ---------- responsive ---------- */
@@ -355,3 +357,62 @@
 
 /* logo mark inside the soft icon boxes: keeps the brand colours */
 .lp-mark { transform: rotate(45deg) scale(var(--k, .85)); }
+
+/* ---------- Portfolio Intelligence and Smart Checkout sections ---------- */
+@media (min-width: 961px) { .lp-flip > .lp-pl-copy { order: 2; } }
+.lp-pl-copy > .lp-primary, .lp-pl-copy > .lp-actions { margin-top: var(--s3); }
+.lp-pl-copy .lp-actions { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.lp-ix-top { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.lp-ix-top > strong { font: 700 var(--fs-lead)/1.2 var(--font-display); }
+.lp-ix-body { margin-top: var(--s4); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--s4); align-items: center; }
+.lp-ix-gauge { position: relative; max-width: 200px; margin-inline: auto; width: 100%; }
+.lp-ix-gauge svg { display: block; width: 100%; }
+.lp-ix-gauge circle { fill: none; stroke-width: 14; stroke-linecap: round; }
+.lp-ix-gauge .t { stroke: var(--surface-3); }
+.lp-ix-gauge .f { stroke: var(--accent); }
+.lp-ix-gauge > div { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding-bottom: var(--s2); }
+.lp-ix-gauge strong { font: 800 54px/1 var(--font-display); letter-spacing: -.04em; }
+.lp-ix-gauge span { color: var(--text-2); font-size: var(--fs-small); }
+.lp-ix-stats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.lp-ix-stats > div { padding: var(--s3) var(--s4); background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; }
+.lp-ix-stats .wide { grid-column: 1 / -1; }
+.lp-ix-stats small { display: block; color: var(--text-2); font-size: var(--fs-caption); }
+.lp-ix-stats strong { display: block; margin-top: var(--s1); font: 700 var(--fs-lead)/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.lp-ix-list b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-ix-list { margin-top: var(--s4); padding-top: var(--s4); display: grid; gap: var(--s3); border-top: 1px solid var(--line); }
+.lp-ix-list li { display: grid; grid-template-columns: auto minmax(44px, 84px) minmax(0, 1fr) 28px auto; align-items: center; gap: var(--s3); }
+.lp-ix-meter { height: 6px; background: var(--surface-3); border-radius: 999px; overflow: hidden; }
+.lp-ix-meter u { display: block; height: 100%; border-radius: 999px; text-decoration: none; }
+.lp-ix-meter .high { background: var(--accent); }
+.lp-ix-meter .good { background: color-mix(in srgb, var(--accent) 55%, var(--surface-3)); }
+.lp-ix-score { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lp-ix-pill { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 104px; padding: 4px 10px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 999px; font: 600 var(--fs-caption)/1.3 var(--font-body); }
+.lp-ix-pill.high, .lp-ix-pill.good { color: var(--accent); }
+
+.lp-inv-status { display: inline-flex; align-items: center; gap: var(--s1); padding: 6px 10px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 999px; font-size: 12px; font-weight: 600; }
+.lp-inv-title { display: block; margin-top: var(--s4); color: var(--accent); font: 700 var(--fs-small)/1 var(--font-display); letter-spacing: .12em; text-transform: uppercase; }
+.lp-inv-total { margin-top: var(--s2); font: 800 clamp(40px, 6vw, 56px)/1.05 var(--font-display); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.lp-inv-by { margin-top: var(--s2); color: var(--text-2); }
+.lp-inv-progress { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px solid var(--line); }
+.lp-inv-progress > div { display: flex; justify-content: space-between; margin-bottom: var(--s2); }
+.lp-inv-progress i { display: block; height: 8px; background: var(--surface-3); border-radius: 999px; overflow: hidden; }
+.lp-inv-progress u { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.lp-inv-split { margin-top: var(--s4); display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+.lp-inv-split > div { padding: var(--s3) var(--s4); background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; }
+.lp-inv-split small { display: block; color: var(--text-2); font-size: var(--fs-caption); }
+.lp-inv-split strong { display: block; margin-top: var(--s1); font: 700 var(--fs-lead)/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.lp-inv-payers { margin-top: var(--s4); display: grid; gap: var(--s2); }
+.lp-inv-payers li { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; }
+.lp-inv-payers li > div:nth-of-type(1) { flex: 1; min-width: 0; }
+.lp-inv-payers strong { display: block; font-family: var(--font-display); }
+.lp-inv-payers small { display: flex; align-items: center; gap: 4px; color: var(--text-3); font-size: var(--fs-caption); }
+.lp-inv-payers .r { text-align: right; }
+.lp-inv-payers .r small { justify-content: flex-end; color: var(--accent); }
+.lp-inv-reward { margin-top: var(--s3); padding: var(--s3) var(--s4); display: flex; align-items: center; gap: var(--s3); color: var(--text); background: color-mix(in srgb, var(--accent) 9%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); border-radius: 14px; font-size: var(--fs-small); }
+.lp-inv-reward svg { color: var(--accent); flex: none; }
+@media (max-width: 560px) {
+  .lp-ix-body { grid-template-columns: minmax(0, 1fr); }
+  .lp-ix-list li { grid-template-columns: auto 40px minmax(0, 1fr) auto; }
+  .lp-ix-list .lp-ix-score { display: none; }
+  .lp-ix-pill { min-width: 0; }
+}

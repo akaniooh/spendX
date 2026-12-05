@@ -6,6 +6,7 @@ import {
   encodeTransferChecked, pickSourceAccount, solRequiredLamports, tokenProgramKind, type TokenAccountInfo,
 } from '../../../shared/src/spl.ts';
 import type { Token } from '../../../shared/src/types.ts';
+import { aggregateSplAccounts, parseTokenAccounts, type WalletDiscovery } from '../../../shared/src/wallet-inventory.ts';
 import { txUrl } from '../lib/chains.ts';
 
 // Solana wallets. Every wallet is reached through the small SolanaProvider shape below: Phantom's injected provider already
@@ -127,6 +128,21 @@ export class SolanaWallet implements WalletAdapter {
       return (await tokenAccountsOf(conn, owner, mint)).filter((a) => !a.frozen).reduce((sum, a) => sum + a.amount, 0n);
     }
     throw new Error(kind.kind === 'unsupported' ? kind.reason : 'Unsupported token');
+  }
+
+  /**
+   * Everything this wallet holds on Solana, independent of the 1Click token list: native SOL plus every classic SPL token
+   * account, added up per mint. Read-only through the RPC proxy. Token-2022 accounts are NOT scanned, and the result says so.
+   */
+  async discoverAssets(): Promise<WalletDiscovery> {
+    if (!this.address) throw new Error('Wallet not connected');
+    const conn = new Connection(RPC_URL, 'confirmed');
+    const owner = new PublicKey(this.address);
+    const [lamports, res] = await Promise.all([conn.getBalance(owner), conn.getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PK })]);
+    const { accounts, skipped } = parseTokenAccounts(res.value.map(({ pubkey, account }) => ({ pubkey: pubkey.toBase58(), account: { owner: account.owner.toBase58(), data: account.data } })));
+    const notes = ['Token-2022 tokens are not scanned yet.'];
+    if (skipped > 0) notes.push(`${skipped} token ${skipped === 1 ? 'account' : 'accounts'} could not be read and ${skipped === 1 ? 'is' : 'are'} not shown.`);
+    return { native: BigInt(lamports), tokens: aggregateSplAccounts(accounts), complete: false, notes };
   }
 
   async sendDeposit(req: DepositRequest): Promise<{ txHash: string }> {

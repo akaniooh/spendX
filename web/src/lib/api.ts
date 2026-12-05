@@ -1,4 +1,8 @@
 import { clockOffsetFromDateHeader, setClockOffset } from './clock.ts';
+import type { InvoiceView } from './invoice.ts';
+import type { InvoiceService } from '../../../server/src/invoices.ts';
+import type { MarketInfo } from '../../../server/src/market-intelligence.ts';
+import type { RouteResult } from '../../../server/src/route-intelligence.ts';
 import type { AssistantResult, AttemptView, CatalogChain, QuotePreview, RequestView, SwapPreview } from './types.ts';
 
 export class ApiError extends Error {
@@ -49,6 +53,8 @@ export interface SwapBody {
 
 export interface AlertStatus { enabled: boolean; email?: string; verified?: boolean }
 
+export interface IncentiveInput { kind: 'percent_discount' | 'fixed_cashback'; percent?: string; rewardUsd?: string; eligibleAssetId?: string; minContributionUsd?: string; maxBudgetUsd: string; expiresInMinutes?: number }
+
 export const api = {
   config: () => call<{ assistant: boolean; alerts?: boolean }>('GET', '/api/config'),
   /** Merchant email alerts: the address is confirmed with a code before anything is sent. */
@@ -59,7 +65,27 @@ export const api = {
   assistant: (text: string) => call<AssistantResult>('POST', '/api/assistant', { text }),
   catalog: () => call<{ chains: CatalogChain[] }>('GET', '/api/catalog'),
   /** Hourly prices for the last 7 days by token symbol (symbols only: no address or balance is sent). */
-  priceHistory: (symbols: string[]) => call<{ series: Record<string, number[]> }>('POST', '/api/price-history', { symbols }),
+  priceHistory: (symbols: string[]) => call<{ series: Record<string, number[]>; error?: string | null }>('POST', '/api/price-history', { symbols }),
+  /** Portfolio Intelligence: market data by network + contract (keys stay on the server). */
+  intelMarket: (assets: { network: string; contract: string | null }[]) =>
+    call<{ market: Record<string, MarketInfo>; source: string }>('POST', '/api/intelligence/market', { assets }),
+  /** Portfolio Intelligence: a live DRY quote check. Moves no funds and creates nothing. */
+  intelRoute: (b: { assetId: string; payerAddress: string; amountUsd?: number; solAddress?: string }) =>
+    call<RouteResult>('POST', '/api/intelligence/routes', b),
+  // ----- collaborative invoices -----
+  createInvoice: (token: string, b: { title: string; description?: string; amountUsd: string; destAssetId: string; recipient: string; allowGroup: boolean; expiresInMinutes?: number; acknowledgeUncheckedAddress?: boolean; incentive?: IncentiveInput }) =>
+    call<{ invoice: InvoiceView; incentiveError?: string }>('POST', '/api/merchant/invoices', b, token),
+  merchantInvoices: (token: string) => call<{ invoices: InvoiceView[] }>('GET', '/api/merchant/invoices', undefined, token),
+  merchantInvoice: (token: string, slug: string) => call<{ invoice: InvoiceView }>('GET', `/api/merchant/invoices/${encodeURIComponent(slug)}`, undefined, token),
+  addIncentive: (token: string, slug: string, b: IncentiveInput) => call<{ invoice: InvoiceView }>('POST', `/api/merchant/invoices/${encodeURIComponent(slug)}/campaigns`, b, token),
+  cancelInvoice: (token: string, slug: string) => call<{ invoice: InvoiceView }>('POST', `/api/merchant/invoices/${encodeURIComponent(slug)}/cancel`, {}, token),
+  markRewardPaid: (token: string, slug: string, rewardId: string, txHash: string) =>
+    call<{ invoice: InvoiceView }>('POST', `/api/merchant/invoices/${encodeURIComponent(slug)}/rewards/${encodeURIComponent(rewardId)}/paid`, { txHash }, token),
+  invoice: (slug: string) => call<{ invoice: InvoiceView }>('GET', `/api/invoices/${encodeURIComponent(slug)}`),
+  invoiceRoutes: (slug: string, b: { amountUsd: string; candidates: { assetId: string; payerAddress: string }[] }) =>
+    call<Awaited<ReturnType<InvoiceService['solveRoutes']>>>('POST', `/api/invoices/${encodeURIComponent(slug)}/routes`, b),
+  contribute: (slug: string, b: { amountUsd: string; contributorAddress: string; contributorFamily: 'evm' | 'svm' | 'near' }) =>
+    call<{ contributionId: string; requestSlug: string; invoice: InvoiceView }>('POST', `/api/invoices/${encodeURIComponent(slug)}/contributions`, b),
   /** USD to local-currency rates for display (cached on the server). */
   rates: () => call<{ rates: Record<string, number> }>('GET', '/api/rates'),
   icons: () => call<{ chains: Record<string, string>; tokens: Record<string, string> }>('GET', '/api/icons'),
