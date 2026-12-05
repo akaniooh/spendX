@@ -145,14 +145,12 @@ Solana is where the user's money is read, scored and signed, not an afterthought
 
 ## Screenshots
 
-TODO: capture two to four screenshots or GIFs into `docs/screenshots/` and keep the file names below, or edit the paths.
-
 | | |
 | --- | --- |
-| ![Spendability ranking](docs/screenshots/01-spendability-ranking.png) | ![Why this score](docs/screenshots/02-asset-analysis.png) |
-| **Spendability ranking** of everything in a Solana wallet | **Why this score**: each CoinGecko-driven component and what it measured |
-| ![Smart Checkout invoice](docs/screenshots/03-smart-checkout.png) | ![Payment status](docs/screenshots/04-payment-status.png) |
-| **Smart Checkout**: one invoice, several people, different tokens | **Verified on-chain**: SpendX confirms delivery on the destination chain |
+| ![Spendability rankings](docs/screenshots/01-spendability-ranking.png) | ![Why this score](docs/screenshots/02-asset-analysis.png) |
+| **Spendability rankings** of everything in a connected wallet, across Arbitrum, Base, NEAR and Solana | **Why this score**: each CoinGecko-driven component (liquidity, stability, activity) with what was measured, and the 7-day price chart |
+| ![Smart Checkout invoice](docs/screenshots/03-smart-checkout.png) | ![Portfolio overview](docs/screenshots/04-portfolio-overview.png) |
+| **Smart Checkout**: one invoice that several people pay together with different tokens | **Portfolio overview**: total value across wallets with CoinGecko hourly prices |
 
 ## Try it in two minutes
 
