@@ -79,10 +79,10 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
         <header className="topbar lp-top">
           <Brand />
           <nav className="nav" aria-label="Sections">
-            <button onClick={() => scrollToSection('how')}>How it works</button>
             <button onClick={() => scrollToSection('intelligence')}>Intelligence</button>
-            <button onClick={() => scrollToSection('payments')}>Payment links</button>
             <button onClick={() => scrollToSection('smart-checkout')}>Smart Checkout</button>
+            <button onClick={() => scrollToSection('how')}>How it works</button>
+            <button onClick={() => scrollToSection('payments')}>Payment links</button>
             <button onClick={() => scrollToSection('faq')}>FAQ</button>
           </nav>
           <div className="topbar-end"><a className="lp-launch" href="#/swap">Launch app</a></div>
