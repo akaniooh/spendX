@@ -127,7 +127,7 @@ export function PortfolioIntelligence(p: Props) {
   const tone = scoreTone(score);
   const nearby = rows.filter((r) => r.asset.support === 'unsupported');
   const unsupportedValue = nearby.reduce((a, r) => a + (r.valueUsd ?? 0), 0);
-  const limitedCount = rows.filter((r) => r.marketState === 'none' || (!r.verified && r.market === null)).length;
+  const limitedCount = rows.filter((r) => r.marketState === 'none' || r.marketState === 'partial' || (!r.verified && r.market === null)).length;
   return (
     <div className="intel">
       <section className="ix-hero" aria-label="Portfolio spendability">
@@ -161,7 +161,7 @@ export function PortfolioIntelligence(p: Props) {
             <div className="ix-card ix-stat"><div className="ix-stat-top"><span>Spendable now</span><Icon name="wallet" size={20} /></div><strong>{shown(overview.spendableValueUsd)}</strong><span className="muted small">{overview.spendableShare === null ? 'Nothing priced yet' : `${Math.round(overview.spendableShare * 100)}% of ${shown(overview.totalValueUsd)}`}</span></div>
             <div className="ix-card ix-stat"><div className="ix-stat-top"><span>Assets with routes</span><Icon name="route" size={20} /></div><strong>{overview.withRoute}{overview.routePending > 0 && <small className="muted"> +{overview.routePending} checking</small>}</strong><span className="muted small">of {overview.discovered} {overview.discovered === 1 ? 'asset' : 'assets'} in this wallet</span></div>
             <div className="ix-card ix-stat"><div className="ix-stat-top"><span>Unsupported assets</span><Icon name="xCircle" size={20} /></div><strong>{nearby.length}</strong><span className="muted small">{shown(unsupportedValue)} cannot be spent yet</span></div>
-            <div className="ix-card ix-stat"><div className="ix-stat-top"><span>Limited market data</span><Icon name="info" size={20} /></div><strong>{limitedCount}</strong><span className="muted small">Not listed on CoinGecko</span></div>
+            <div className="ix-card ix-stat"><div className="ix-stat-top"><span>Limited market data</span><Icon name="info" size={20} /></div><strong>{limitedCount}</strong><span className="muted small">Missing CoinGecko data (NEAR Intents fills in the price)</span></div>
           </div>
           <div className="ix-card ix-sources">
             <span><i />Holdings: <b>Wallet RPC</b></span>
@@ -334,6 +334,8 @@ function buildInsights(rows: IntelRow[], ov: Overview, shown: (n: number | null)
   if (costly) out.push({ kind: 'watch', title: `Spending ${name(costly.r)} costs ${costly.c.toFixed(2)}%`, body: `Converting ${shown(costly.r.routeSlot?.status === 'done' ? costly.r.routeSlot.result.amountUsd : spendUsd)} of ${name(costly.r)} loses about ${costly.c.toFixed(2)}% to fees and price impact.${cheapest && cheapest.r !== costly.r ? ` Your cheapest asset to spend is ${name(cheapest.r)} at ${cheapest.c.toFixed(2)}%.` : ''}`, target: costly.r.asset.key });
   const jumpy = rows.map((r) => ({ r, v: dailyVolatility(r.market?.sparkline) })).filter((x): x is { r: IntelRow; v: number } => x.v !== null && x.v >= 0.06 && (x.r.valueUsd ?? 0) > 0).sort((a, b) => (b.r.valueUsd ?? 0) - (a.r.valueUsd ?? 0))[0];
   if (jumpy && total > 0) out.push({ kind: 'watch', title: `${name(jumpy.r)} moves ${(jumpy.v * 100).toFixed(1)}% a day`, body: `It makes up ${Math.round(((jumpy.r.valueUsd ?? 0) / total) * 100)}% of this portfolio and moves about ${(jumpy.v * 100).toFixed(1)}% a day on average, so the amount it can pay can shift quickly.`, target: jumpy.r.asset.key });
+  const partial = rows.filter((r) => r.marketState === 'partial');
+  if (partial.length > 0) out.push({ kind: 'note', title: partial.length === 1 ? 'One asset is priced by NEAR Intents only' : `${partial.length} assets are priced by NEAR Intents only`, body: `CoinGecko has no market data for ${partial.length === 1 ? name(partial[0]) : `${name(partial[0])} and ${partial.length - 1} more`}, so ${partial.length === 1 ? 'its' : 'their'} price comes from the NEAR Intents token list. Volume, price history and pool depth are not measured, which lowers the confidence of the score.`, target: partial[0].asset.key });
   const blind = rows.filter((r) => r.marketState === 'none');
   if (blind.length > 0) out.push({ kind: 'note', title: blind.length === 1 ? 'One asset has no market data' : `${blind.length} assets have no market data`, body: `${blind.length === 1 ? `${name(blind[0])} is` : `${name(blind[0])} and ${blind.length - 1} more are`} not listed on CoinGecko, so SpendX cannot price, score or verify ${blind.length === 1 ? 'it' : 'them'}. Treat unverified tokens with care.`, target: blind[0].asset.key });
   const stables = rows.filter((r) => STABLES.has(r.symbol.toUpperCase()) && isSpendable(r));
@@ -429,9 +431,10 @@ function AssetDetail({ row, rank, share, now, spendUsd, onRecheck, shown, hide }
 
         <div className="ix-col">
           <h3>Market conditions</h3>
-          <p className="muted small">Price, liquidity and volatility from CoinGecko</p>
-          {row.marketState === 'loading' ? <Skeleton w="100%" h="180px" /> : row.marketState === 'error' ? <p className="warn small">CoinGecko could not be reached. Market figures are unavailable right now.</p> : row.marketState === 'none' ? <p className="muted small">CoinGecko has no market data for this token.</p> : (
+          <p className="muted small">Price, liquidity and volatility from CoinGecko, with NEAR Intents as the fallback</p>
+          {row.marketState === 'loading' ? <Skeleton w="100%" h="180px" /> : row.marketState === 'error' ? <p className="warn small">CoinGecko could not be reached. Market figures are unavailable right now.</p> : row.marketState === 'none' ? <p className="muted small">Neither CoinGecko nor the NEAR Intents token list has market data for this token.</p> : (
             <>
+              {row.marketState === 'partial' && <p className="muted small">{m?.status === 'error' ? 'CoinGecko could not be reached, so' : 'CoinGecko has no market data for this token, so'} the price below comes from the NEAR Intents token list. Volume, history and pool depth are unavailable.</p>}
               <div className="ix-price">{price(row.priceUsd)}</div>
               <div className="ix-chgs"><Chg label="24h" v={m?.change24hPct ?? null} /><Chg label="7d" v={week} /></div>
               {points ? (

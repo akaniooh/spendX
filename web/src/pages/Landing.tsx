@@ -343,7 +343,7 @@ function NewFeatures() {
 function PoweredBy() {
   return (
     <ul className="lp-trio lp-reveal" aria-label="Powered by">
-      <li><a href={COINGECKO_URL} target="_blank" rel="noopener noreferrer"><span className="lp-trio-ico cg"><Icon name="coins" size={20} /></span><div><strong>CoinGecko API</strong><small>Market intelligence</small></div></a></li>
+      <li><a href={COINGECKO_URL} target="_blank" rel="noopener noreferrer"><span className="lp-trio-ico cg"><img src="/icons/coingecko.png" alt="" width="40" height="40" draggable={false} /></span><div><strong>CoinGecko API</strong><small>Market intelligence</small></div></a></li>
       <li><span className="lp-trio-ico"><ChainIcon chain="sol" /></span><div><strong>Solana</strong><small>Wallets and blockchain assets</small></div></li>
       <li><span className="lp-trio-ico"><ChainIcon chain="near" /></span><div><strong>NEAR Intents</strong><small>Cross-chain payment execution</small></div></li>
     </ul>

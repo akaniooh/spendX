@@ -27,8 +27,8 @@ export interface IntelRow {
   priceUsd: number | null;
   valueUsd: number | null;
   market: MarketInfo | null;
-  /** loading: not answered yet. none: CoinGecko has nothing on it. error: the lookup failed. */
-  marketState: 'loading' | 'ok' | 'none' | 'error';
+  /** loading: not answered yet. none: neither CoinGecko nor NEAR Intents has anything. error: the lookup failed. partial: CoinGecko has nothing (or could not be reached) but the NEAR Intents token list prices it. */
+  marketState: 'loading' | 'ok' | 'none' | 'error' | 'partial';
   routeSlot: RouteSlot | null;
   /** the route verdict the score uses; a quote older than its validity counts as not checked */
   routeState: RouteState;
@@ -48,7 +48,7 @@ export const shortMint = (m: string) => (m.length > 12 ? `${m.slice(0, 4)}…${m
 
 export function marketMetricsOf(m: MarketInfo | null): MarketMetrics | null {
   if (!m || (m.status !== 'ok' && m.liquidityUsd === null)) return null;
-  return { priceUsd: m.priceUsd, change24hPct: m.change24hPct, volume24hUsd: m.volume24hUsd, marketCapUsd: m.marketCapUsd, liquidityUsd: m.liquidityUsd, sparkline: m.sparkline, observedAt: m.observedAt };
+  return { priceUsd: m.priceUsd, change24hPct: m.change24hPct, volume24hUsd: m.volume24hUsd, marketCapUsd: m.marketCapUsd, liquidityUsd: m.liquidityUsd, liquidityNote: m.liquidityNote, sparkline: m.sparkline, observedAt: m.observedAt };
 }
 
 /** The amount (USD) to assume spending for this holding: the chosen amount, but never more than the holding is worth. Null under $1 (too small to quote). */
@@ -86,8 +86,10 @@ export function buildRows(args: {
 }): IntelRow[] {
   return args.inventory.map((asset) => {
     const m = args.market[asset.key] ?? null;
-    const marketState: IntelRow['marketState'] = !m ? (args.marketLoading ? 'loading' : 'none')
+    const cgState: IntelRow['marketState'] = !m ? (args.marketLoading ? 'loading' : 'none')
       : m.status === 'pending' ? 'loading' : m.status === 'error' ? (m.priceUsd !== null ? 'ok' : 'error') : m.status === 'not_found' && m.liquidityUsd === null ? 'none' : 'ok';
+    // Each source covers for the other: with nothing from CoinGecko, the NEAR Intents price still counts; with no NEAR Intents price, CoinGecko's does.
+    const marketState: IntelRow['marketState'] = (cgState === 'none' || cgState === 'error') && asset.catalogPriceUsd !== null ? 'partial' : cgState;
     // The 1Click catalog price is what the existing Portfolio uses; CoinGecko covers everything else.
     const verified = asset.source === 'catalog-scan' || !!m?.coingeckoId;
     const priceIgnored = asset.catalogPriceUsd === null && !verified && m?.priceUsd != null && (m.liquidityUsd ?? 0) < MIN_LIQUIDITY_FOR_UNVERIFIED_PRICE_USD;
