@@ -68,7 +68,7 @@ if (cfg.assistant?.fallback) console.log(`Assistant fallback: ${cfg.assistant.fa
 // Collaborative invoices share the payment engine: every contribution is an ordinary payment request, tracked by the same reconciler.
 const db = cfg.repository === 'memory' ? undefined : createClient(cfg.supabaseUrl!, cfg.supabaseServiceKey!, { auth: { persistSession: false } });
 const invoiceRepo = db ? new SupabaseInvoiceRepository(db) : new MemoryInvoiceRepository();
-const market = new MarketIntelligence({ apiKey: cfg.coingeckoApiKey, baseUrl: cfg.coingeckoBaseUrl, log: (m, e) => console.warn(m, e) });
+const market = new MarketIntelligence({ apiKey: cfg.coingeckoApiKey, baseUrl: cfg.coingeckoBaseUrl, discover: true, log: (m, e) => console.warn(m, e) });
 const invoiceService = new InvoiceService({ invoices: invoiceRepo, repo, service, catalog, market, linkExpiryMinutes: cfg.linkExpiryMinutes, log: (m, e) => console.warn(m, e) });
 const authDeps = { secret: cfg.sessionSecret, origin: cfg.publicOrigin, verifiers: { svm: verifySolanaSignature, evm: verifyEvmSignature, near: createNearSignatureVerifier({ rpcUrl: rpcUrlFor('near') ?? 'https://free.rpc.fastnear.com' }) } };
 const routes = buildRoutes({

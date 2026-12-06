@@ -144,3 +144,73 @@ test('the API key goes in a header, to https only, and never in the URL', async 
   assert.equal(headers[0]['x-cg-demo-api-key'], 'SECRET');
   assert.ok(!urls[0].includes('SECRET'));
 });
+
+const marketRow = (id: string, price: number, symbol = id.slice(0, 4)) => ({ id, name: id, symbol, image: 'https://assets.example/c.png', current_price: price, total_volume: 1000, market_cap: 5000, price_change_percentage_24h: 1.5, sparkline_in_7d: { price: spark() }, last_updated: '2026-12-01T00:00:00Z' });
+
+test('Robinhood Chain: on-chain pools use the robinhood network and its native coin is priced as ETH', async () => {
+  const seen: string[] = [];
+  const TOKEN = '0x' + 'ab'.repeat(20);
+  const m = mk(fakeFetch({
+    '/onchain/networks/robinhood/tokens/multi/': () => ({ data: [{ id: 'robinhood_x', attributes: { address: TOKEN, name: 'Hood Token', symbol: 'HOOD', image_url: null, coingecko_coin_id: null, price_usd: '2', total_reserve_in_usd: '900000', volume_usd: { h24: '4000' }, last_trade_timestamp: '1789029026' } }] }),
+    '/coins/markets': () => [marketRow('ethereum', 3000)],
+  }, seen));
+  const r = await m.get([{ network: 'hood', contract: TOKEN }, { network: 'hood', contract: null }]);
+  assert.equal(r[assetKey('hood', TOKEN)]!.status, 'ok');
+  assert.equal(r[assetKey('hood', TOKEN)]!.liquidityUsd, 900000);
+  const native = r[assetKey('hood', null)]!;
+  assert.equal(native.status, 'ok');
+  assert.equal(native.coingeckoId, 'ethereum');
+  assert.equal(native.priceUsd, 3000);
+  assert.ok(seen.some((u) => u.includes('/onchain/networks/robinhood/')));
+});
+
+test('NEAR: native NEAR and NEP-141 tokens are priced; a token CoinGecko does not list stays not_found', async () => {
+  const seen: string[] = [];
+  const m = mk(fakeFetch({
+    '/coins/near-protocol/contract/wrap.near': () => ({ id: 'wrapped-near', name: 'Wrapped NEAR', symbol: 'wnear', image: { small: 'https://assets.example/w.png' } }),
+    '/coins/near-protocol/contract/nope.near': () => new Response('{}', { status: 404 }),
+    '/coins/markets': () => [marketRow('near', 3), marketRow('wrapped-near', 3.01, 'wnear')],
+  }, seen));
+  const r = await m.get([{ network: 'near', contract: null }, { network: 'near', contract: 'wrap.near' }, { network: 'near', contract: 'nope.near' }]);
+  assert.equal(r[assetKey('near', null)]!.status, 'ok');
+  const tok = r[assetKey('near', 'wrap.near')]!;
+  assert.equal(tok.status, 'ok');
+  assert.equal(tok.coingeckoId, 'wrapped-near');
+  assert.equal(tok.symbol, 'WNEAR');
+  assert.ok(tok.sparkline && tok.sparkline.length >= 24);
+  assert.equal(r[assetKey('near', 'nope.near')]!.status, 'not_found');
+});
+
+test('networks are learned from CoinGecko: a network with no built-in on-chain id is queried once CoinGecko lists it', async () => {
+  const seen: string[] = [];
+  const TOKEN = '0x' + 'cd'.repeat(20);
+  const routes = {
+    '/onchain/networks?page=1': () => ({ data: [{ id: 'berachain', attributes: { name: 'Berachain', coingecko_asset_platform_id: 'berachain' } }] }),
+    '/onchain/networks?page=2': () => ({ data: [] }),
+    '/asset_platforms': () => [{ id: 'berachain', chain_identifier: 80094, native_coin_id: 'berachain-bera' }],
+    '/onchain/networks/berachain/tokens/multi/': () => ({ data: [{ id: 'berachain_x', attributes: { address: TOKEN, name: 'Bera Token', symbol: 'BT', image_url: null, coingecko_coin_id: null, price_usd: '1', total_reserve_in_usd: '250000', volume_usd: { h24: '900' }, last_trade_timestamp: '1789029026' } }] }),
+  };
+  const m = mk(fakeFetch(routes, seen));
+  const before = await m.get([{ network: 'bera', contract: TOKEN }]);
+  assert.equal(before[assetKey('bera', TOKEN)]!.liquidityUsd, null);
+  assert.match(before[assetKey('bera', TOKEN)]!.liquidityNote ?? '', /does not cover/);
+  await m.refreshCoverage();
+  const m2 = mk(fakeFetch(routes, seen));
+  await m2.refreshCoverage();
+  const after = await m2.get([{ network: 'bera', contract: TOKEN }]);
+  assert.equal(after[assetKey('bera', TOKEN)]!.liquidityUsd, 250000);
+  assert.equal(after[assetKey('bera', TOKEN)]!.liquidityNote, null);
+});
+
+test('a failed coverage lookup never breaks market data', async () => {
+  const m = mk(fakeFetch({ '/coins/markets': () => [marketRow('near', 3)] }));
+  await m.refreshCoverage(); // fake answers 404 for /onchain/networks
+  const r = await m.get([{ network: 'near', contract: null }]);
+  assert.equal(r[assetKey('near', null)]!.status, 'ok');
+});
+
+test('the reason liquidity is missing says which part of CoinGecko had nothing', async () => {
+  const m = mk(fakeFetch({ '/onchain/networks/solana/tokens/multi/': () => ({ data: [] }) }));
+  const r = await m.get([{ network: 'sol', contract: '9n4nbM75f5Ui33ZbPYXn59EwSgE8CGsHtAeTH5YFeJ9E' }]);
+  assert.equal(r[assetKey('sol', '9n4nbM75f5Ui33ZbPYXn59EwSgE8CGsHtAeTH5YFeJ9E')]!.liquidityNote, 'CoinGecko lists no pool for this token');
+});

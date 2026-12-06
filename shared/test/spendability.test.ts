@@ -139,3 +139,25 @@ test('suggested actions only state measured facts, largest holdings first, and s
   assert.ok(!a.some((x) => x.text.includes('DUST')));
   assert.deepEqual(suggestActions([{ title: 'USDC', valueUsd: 100, support: 'supported', spendability: good, routeState: 'available' }]), []);
 });
+
+test('no CoinGecko pool data: a live NEAR Intents quote stands in for liquidity, capped, and never counts as market-only', () => {
+  const route = { state: 'available' as const, estimatedOutUsd: 99.6, amountUsd: 100 };
+  const withPools = scoreAsset({ market: market(), route, spendUsd: 100 });
+  const noPools = scoreAsset({ market: market({ liquidityUsd: null, liquidityNote: "CoinGecko's on-chain pool data does not cover NEAR" }), route, spendUsd: 100 });
+  const liq = noPools.components.find((c) => c.key === 'liquidity')!;
+  assert.equal(liq.source, 'nearintents');
+  assert.equal(liq.score, SPENDABILITY_CONFIG.liquidity.quoteDepthCap);
+  assert.match(liq.detail, /does not cover NEAR/);
+  assert.match(liq.detail, /live NEAR Intents quote/);
+  assert.equal(withPools.components.find((c) => c.key === 'liquidity')!.source, 'coingecko');
+  // the market-only score is CoinGecko's alone, so it equals the score without any liquidity at all
+  const noLiquidityAtAll = scoreAsset({ market: market({ liquidityUsd: null }), route: { state: 'unknown' }, spendUsd: 100 });
+  assert.equal(noPools.marketScore, noLiquidityAtAll.marketScore);
+});
+
+test('no pool data and no working quote: liquidity stays unmeasured instead of guessed', () => {
+  const s = scoreAsset({ market: market({ liquidityUsd: null }), route: { state: 'unavailable' }, spendUsd: 100 });
+  assert.equal(s.components.find((c) => c.key === 'liquidity')!.score, null);
+  const costly = scoreAsset({ market: market({ liquidityUsd: null }), route: { state: 'available', estimatedOutUsd: 90, amountUsd: 100 }, spendUsd: 100 });
+  assert.equal(costly.components.find((c) => c.key === 'liquidity')!.score, 0);
+});

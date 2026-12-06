@@ -251,7 +251,7 @@ test('a single-payer invoice refuses partial contributions', async () => {
 });
 
 test('contributions are valued at a recorded price; disagreeing sources and missing prices are refused, never guessed', async () => {
-  const cg = (price: number): MarketInfo => ({ key: 'k', status: 'ok', name: 'USDC', symbol: 'USDC', image: null, coingeckoId: 'usd-coin', priceUsd: price, change24hPct: 0, volume24hUsd: 1, marketCapUsd: 1, liquidityUsd: 1, sparkline: null, observedAt: new Date(T0 - 5 * MIN).toISOString(), stale: false });
+  const cg = (price: number): MarketInfo => ({ key: 'k', status: 'ok', name: 'USDC', symbol: 'USDC', image: null, coingeckoId: 'usd-coin', priceUsd: price, change24hPct: 0, volume24hUsd: 1, marketCapUsd: 1, liquidityUsd: 1, liquidityNote: null, sparkline: null, observedAt: new Date(T0 - 5 * MIN).toISOString(), stale: false });
   const h = harness({ market: async () => ({ 'base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913': cg(1.0004) }) });
   const { slug } = await newInvoice(h);
   await contribute(h, slug, '50', SOL, PAYER_A);
@@ -336,7 +336,7 @@ test('an incentive is judged when the contribution began: a slow confirmation ke
 });
 
 test('the route solver quotes only supported assets, ranks by real quote cost, and labels CoinGecko prices as estimates', async () => {
-  const market = async () => ({ 'sol:native': { key: 'sol:native', status: 'ok', name: 'Solana', symbol: 'SOL', image: null, coingeckoId: 'solana', priceUsd: 150, change24hPct: 0, volume24hUsd: 1, marketCapUsd: 1, liquidityUsd: 1, sparkline: null, observedAt: new Date(T0).toISOString(), stale: false } as MarketInfo });
+  const market = async () => ({ 'sol:native': { key: 'sol:native', status: 'ok', name: 'Solana', symbol: 'SOL', image: null, coingeckoId: 'solana', priceUsd: 150, change24hPct: 0, volume24hUsd: 1, marketCapUsd: 1, liquidityUsd: 1, liquidityNote: null, sparkline: null, observedAt: new Date(T0).toISOString(), stale: false } as MarketInfo });
   const h = harness({ market });
   const { slug } = await newInvoice(h);
   const r = await h.call('POST', `/api/invoices/${slug}/routes`, { amountUsd: '50', candidates: [

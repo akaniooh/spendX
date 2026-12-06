@@ -12,7 +12,7 @@ export const SPENDABILITY_CONFIG = {
   /** Conversion efficiency: what the live quote loses to fees and slippage, as a share of the amount sent. 0.5% or less scores 100, 5% or more scores 0. */
   conversion: { bestCost: 0.005, worstCost: 0.05 },
   /** Liquidity: on-chain pool reserves of the token (USD) divided by the amount to spend. 10x scores 0, 1000x scores 100 (log scale). */
-  liquidity: { minRatio: 10, maxRatio: 1000 },
+  liquidity: { minRatio: 10, maxRatio: 1000, /** best score a single live quote can earn when CoinGecko has no pool data: one size tested is not proof of deep reserves */ quoteDepthCap: 80 },
   /** Activity: 24h trading volume (USD). $50k scores 0, $50M scores 100 (log scale). Volume above `washTurnover` x market cap is capped, as it is often unreliable. */
   activity: { minVolumeUsd: 50_000, maxVolumeUsd: 50_000_000, washTurnover: 2, washCap: 60 },
   /** share of the weights that must be measurable for the confidence label */
@@ -35,6 +35,8 @@ export interface MarketMetrics {
   marketCapUsd: number | null;
   /** on-chain pool reserves of this token, USD. Null when CoinGecko has no pool data for it. */
   liquidityUsd: number | null;
+  /** why liquidityUsd is null, when the server knows */
+  liquidityNote?: string | null;
   /** hourly prices, oldest first, about 7 days. Null when CoinGecko has no history for the asset. */
   sparkline: number[] | null;
   observedAt: string | null;
@@ -54,6 +56,8 @@ export interface ComponentScore {
   /** 0-100, or null when it could not be calculated */
   score: number | null;
   detail: string;
+  /** who measured it, when it matters: a liquidity score can come from CoinGecko pools or, as a fallback, from a live NEAR Intents quote */
+  source?: 'coingecko' | 'nearintents';
 }
 
 export type Confidence = 'high' | 'medium' | 'low' | 'none';
@@ -100,22 +104,36 @@ function routeComponent(r: RouteEvidence): ComponentScore {
   }
 }
 
+/** 0-100 for a conversion cost (a fraction of the amount sent): best at or under `bestCost`, zero at or over `worstCost`. */
+function costScore(cost: number): number {
+  const { bestCost, worstCost } = SPENDABILITY_CONFIG.conversion;
+  return round(100 * (1 - clamp01((cost - bestCost) / (worstCost - bestCost))));
+}
+
 /** Cost of converting, from the live quote itself (never from CoinGecko prices): 1 - (USD out / USD in). */
 function conversionComponent(r: RouteEvidence): ComponentScore {
   const { bestCost, worstCost } = SPENDABILITY_CONFIG.conversion;
   const weight = SPENDABILITY_CONFIG.weights.conversion;
   if (r.state !== 'available' || !finite(r.estimatedOutUsd) || !finite(r.amountUsd) || r.amountUsd <= 0) return { key: 'conversion', weight, score: null, detail: 'Needs a live quote' };
   const cost = Math.max(0, 1 - r.estimatedOutUsd / r.amountUsd);
-  return { key: 'conversion', weight, score: round(100 * (1 - clamp01((cost - bestCost) / (worstCost - bestCost)))), detail: `The quote loses about ${(cost * 100).toFixed(2)}% to fees and slippage` };
+  return { key: 'conversion', weight, score: costScore(cost), detail: `The quote loses about ${(cost * 100).toFixed(2)}% to fees and slippage` };
 }
 
-function liquidityComponent(m: MarketMetrics, spendUsd: number): ComponentScore {
+function liquidityComponent(m: MarketMetrics, spendUsd: number, r: RouteEvidence): ComponentScore {
   const { minRatio, maxRatio } = SPENDABILITY_CONFIG.liquidity;
   const weight = SPENDABILITY_CONFIG.weights.liquidity;
-  if (!finite(m.liquidityUsd) || m.liquidityUsd < 0 || !(spendUsd > 0)) return { key: 'liquidity', weight, score: null, detail: 'No on-chain pool data available' };
+  if (!finite(m.liquidityUsd) || m.liquidityUsd < 0 || !(spendUsd > 0)) {
+    // CoinGecko has no pool data: fall back to what a live NEAR Intents quote shows about how much the market absorbs.
+    if (r.state === 'available' && finite(r.estimatedOutUsd) && finite(r.amountUsd) && r.amountUsd > 0) {
+      const cost = Math.max(0, 1 - r.estimatedOutUsd / r.amountUsd);
+      return { key: 'liquidity', weight, score: Math.min(SPENDABILITY_CONFIG.liquidity.quoteDepthCap, costScore(cost)), source: 'nearintents',
+        detail: `${m.liquidityNote ?? 'No on-chain pool data from CoinGecko'}. A live NEAR Intents quote for ${money(r.amountUsd)} lost about ${(cost * 100).toFixed(2)}%, so the market absorbs at least that size` };
+    }
+    return { key: 'liquidity', weight, score: null, detail: m.liquidityNote ?? 'No on-chain pool data available' };
+  }
   const ratio = m.liquidityUsd / spendUsd;
   const score = ratio <= 0 ? 0 : 100 * clamp01((Math.log10(ratio) - Math.log10(minRatio)) / (Math.log10(maxRatio) - Math.log10(minRatio)));
-  return { key: 'liquidity', weight, score: round(score), detail: `${money(m.liquidityUsd)} in pools, ${Math.round(ratio).toLocaleString('en-US')}x a ${money(spendUsd)} spend` };
+  return { key: 'liquidity', weight, score: round(score), detail: `${money(m.liquidityUsd)} in pools, ${Math.round(ratio).toLocaleString('en-US')}x a ${money(spendUsd)} spend`, source: 'coingecko' };
 }
 
 function stabilityComponent(m: MarketMetrics): ComponentScore {
@@ -183,14 +201,14 @@ function explain(components: ComponentScore[], route: RouteEvidence, marketScore
 export function scoreAsset(input: { market: MarketMetrics | null; route: RouteEvidence; spendUsd?: number }): Spendability {
   const spendUsd = input.spendUsd ?? SPENDABILITY_CONFIG.defaultSpendUsd;
   const m: MarketMetrics = input.market ?? { priceUsd: null, change24hPct: null, volume24hUsd: null, marketCapUsd: null, liquidityUsd: null, sparkline: null, observedAt: null };
-  const components = [routeComponent(input.route), conversionComponent(input.route), liquidityComponent(m, spendUsd), stabilityComponent(m), activityComponent(m)];
+  const components = [routeComponent(input.route), conversionComponent(input.route), liquidityComponent(m, spendUsd, input.route), stabilityComponent(m), activityComponent(m)];
 
   const measured = components.filter((c) => c.score !== null);
   const weightSum = measured.reduce((s, c) => s + c.weight, 0);
   const total = components.reduce((s, c) => s + c.weight, 0);
   const score = weightSum > 0 ? round(measured.reduce((s, c) => s + (c.score as number) * c.weight, 0) / weightSum) : null;
 
-  const mk = components.filter((c) => c.key !== 'route' && c.key !== 'conversion' && c.score !== null);
+  const mk = components.filter((c) => c.key !== 'route' && c.key !== 'conversion' && c.source !== 'nearintents' && c.score !== null);
   const mkWeight = mk.reduce((s, c) => s + c.weight, 0);
   const marketScore = mkWeight > 0 ? round(mk.reduce((s, c) => s + (c.score as number) * c.weight, 0) / mkWeight) : null;
 
