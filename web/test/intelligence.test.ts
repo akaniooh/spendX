@@ -15,7 +15,7 @@ const asset = (o: Partial<InventoryAsset>): InventoryAsset => ({
 const spark = Array.from({ length: 168 }, (_, i) => 1 + (i % 2) * 0.0003);
 const info = (key: string, o: Partial<MarketInfo> = {}): MarketInfo => ({
   key, status: 'ok', name: 'USD Coin', symbol: 'USDC', image: null, coingeckoId: 'usd-coin', priceUsd: 1, change24hPct: 0, volume24hUsd: 5e9, marketCapUsd: 3e10,
-  liquidityUsd: 5e7, sparkline: spark, observedAt: '2026-12-03T09:00:00Z', stale: false, ...o,
+  liquidityUsd: 5e7, liquidityNote: null, sparkline: spark, observedAt: '2026-12-03T09:00:00Z', stale: false, ...o,
 });
 const done = (state: 'available' | 'unavailable', at = NOW): RouteSlot => ({
   status: 'done', receivedAt: at,
@@ -120,4 +120,26 @@ test('an unlisted token\'s price is only trusted with real liquidity; a spoofed 
   const listed = buildRows({ inventory: [meme], market: { [meme.key]: info(meme.key, { coingeckoId: 'real', image: 'https://img/x.png' }) }, marketLoading: false, routes: {}, spendUsd: 100, now: NOW })[0];
   assert.equal(listed.verified, true);
   assert.equal(listed.icon, 'https://img/x.png');
+});
+
+test('CoinGecko has nothing, NEAR Intents prices it: partial data, not "no data"; and the price still values the holding', () => {
+  const near = asset({ key: assetKey('near', 'wrap.near'), network: 'near', contract: 'wrap.near', symbol: 'wNEAR', decimals: 24, amount: '10', amountRaw: 10n * 10n ** 24n, catalogPriceUsd: 3 });
+  const nothing = info(near.key, { status: 'not_found', coingeckoId: null, name: null, symbol: null, priceUsd: null, volume24hUsd: null, marketCapUsd: null, liquidityUsd: null, sparkline: null, change24hPct: null });
+  const [row] = buildRows({ inventory: [near], market: { [near.key]: nothing }, marketLoading: false, routes: {}, spendUsd: 100, now: NOW });
+  assert.equal(row!.marketState, 'partial');
+  assert.equal(row!.priceUsd, 3);
+  assert.equal(row!.valueUsd, 30);
+  const bare = asset({ key: assetKey('near', 'x.near'), network: 'near', contract: 'x.near', amount: '1', catalogPriceUsd: null });
+  const [none] = buildRows({ inventory: [bare], market: { [bare.key]: nothing }, marketLoading: false, routes: {}, spendUsd: 100, now: NOW });
+  assert.equal(none!.marketState, 'none');
+});
+
+test('CoinGecko unreachable: the NEAR Intents price keeps the row usable; with neither, it is an error', () => {
+  const a = asset({ key: assetKey('sol', null), catalogPriceUsd: 150, amount: '2' });
+  const down = info(a.key, { status: 'error', priceUsd: null, liquidityUsd: null, volume24hUsd: null, sparkline: null });
+  const [row] = buildRows({ inventory: [a], market: { [a.key]: down }, marketLoading: false, routes: {}, spendUsd: 100, now: NOW });
+  assert.equal(row!.marketState, 'partial');
+  const b = asset({ key: assetKey('sol', MEME), contract: MEME, catalogPriceUsd: null });
+  const [err] = buildRows({ inventory: [b], market: { [b.key]: { ...down, key: b.key } }, marketLoading: false, routes: {}, spendUsd: 100, now: NOW });
+  assert.equal(err!.marketState, 'error');
 });
