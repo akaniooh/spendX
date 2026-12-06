@@ -63,7 +63,8 @@ SpendX never holds keys or funds. Every transfer is signed by the user in their 
 
 ## What was built for this hackathon
 
-SpendX began as an entry to the NEAR hackathon (1 to 14 November 2026): the payment and swap engine on NEAR Intents, the wallet adapters and the merchant dashboard.
+Built during the hackathon window. Portfolio Intelligence, the Spendability Index and Collaborative Smart Checkout were built between 1 and 15 December 2026. The payment and swap engine, wallet adapters and merchant dashboard predate it and come from the NEAR hackathon entry (1 to 14 November 2026).
+
 That base is described below for completeness and is **not** the Long Tail entry. The Long Tail features are the two that sit on top of it and are built around CoinGecko data and Solana:
 
 | New feature | Where it lives | CoinGecko API | Solana |
