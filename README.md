@@ -14,7 +14,7 @@ settled through **NEAR Intents (1Click)**. Several people can even split one inv
 | --- | --- |
 | **Live app** | <https://spend-x-ten.vercel.app/> |
 | **Demo video (3 min)** | (https://x.com/bluebloodhakani/status/2129810637484069369) |
-| **Repository** | TODO: add the public GitHub link |
+| **Repository** | ( https://github.com/akaniooh/spendX ) |
 
 ![SpendX Portfolio Intelligence](docs/screenshots/01-spendability-ranking.png)
 
