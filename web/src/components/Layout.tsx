@@ -108,7 +108,7 @@ export function Layout({ route, children }: { route: Route; children: ReactNode 
         </div>
       </header>
       )}
-      <main><ErrorBoundary key={route.name}>{children}</ErrorBoundary></main>
+      <main>{children}</main>
       {route.name === 'home' ? <LandingFooter /> : (
       <footer>
         <Brand footer />

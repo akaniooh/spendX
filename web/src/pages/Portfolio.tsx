@@ -20,6 +20,7 @@ import { ChainIcon, Icon, Skeleton, TokenIcon } from '../components/Icon.tsx';
 import { CoinGeckoCredit } from '../components/CoinGeckoCredit.tsx';
 import { LineChart } from '../components/LineChart.tsx';
 import { useWallets } from '../wallets/WalletContext.tsx';
+import { useReturns } from '../components/TabPane.tsx';
 
 /** Networks scanned at once. Public RPC endpoints rate-limit, so this stays small. */
 const CHAINS_AT_ONCE = 2;
@@ -51,6 +52,8 @@ export function Portfolio() {
   const [marketBusy, setMarketBusy] = useState(false);
   const run = useRef(0);
   const recorded = useRef(0);
+  const lastScan = useRef(0);
+  const returns = useReturns();
 
   const evmAddr = w.evm?.address ?? null;
   const svmAddr = w.svm?.address ?? null;
@@ -60,10 +63,11 @@ export function Portfolio() {
 
   useEffect(() => { api.catalog().then((c) => setChains(c.chains)).catch((e) => setLoadErr(errorMessage(e))); }, []);
 
-  const scan = useCallback(() => {
+  /** `quiet` keeps what is on screen while fresh balances arrive (used when coming back to the tab). */
+  const scan = useCallback((quiet = false) => {
     const id = ++run.current;
-    setScans({});
-    setDisc(null);
+    lastScan.current = Date.now();
+    if (!quiet) { setScans({}); setDisc(null); }
     const targets = portfolioTargets(chains, w.adapterFor, (b) => evmChainFor(b)?.nativeCurrency);
     const byChain = new Map<string, PortfolioTarget[]>();
     for (const t of targets) byChain.set(t.blockchain, [...(byChain.get(t.blockchain) ?? []), t]);
@@ -98,6 +102,13 @@ export function Portfolio() {
     return () => { run.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [walletKey, chains]);
+
+  // Coming back to this tab: refresh balances in the background (no skeleton, nothing disappears), at most once a minute.
+  useEffect(() => {
+    if (returns === 0 || !connected || chains.length === 0 || Date.now() - lastScan.current < 60_000) return;
+    scan(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [returns]);
 
   const all = useMemo(() => Object.values(scans), [scans]);
   const holdings = useMemo(() => toHoldings(all.flatMap((s) => s.targets), all.flatMap((s) => s.rows)), [all]);
@@ -167,7 +178,7 @@ export function Portfolio() {
   useEffect(() => {
     if (!connected || scanning || !symKey) return;
     let off = false; let tries = 0; let timer: ReturnType<typeof setTimeout> | undefined;
-    setHistState('loading');
+    setHistState((st) => (st === 'ready' ? st : 'loading')); // a refresh keeps the chart that is already showing
     // The server spaces its CoinGecko calls out, so an empty answer is retried a few times before giving up.
     const retry = (why: string | null) => { if (off) return; setHistError(why); if (++tries < 4) timer = setTimeout(load, 12_000); else setHistState('unavailable'); };
     const load = () => {

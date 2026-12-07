@@ -7,6 +7,7 @@ import { useWallets } from '../wallets/WalletContext.tsx';
 import { useSettings } from '../settings/SettingsContext.tsx';
 import { onLocalDataCleared } from '../lib/local-data.ts';
 import { ChainIcon, Icon, Skeleton } from './Icon.tsx';
+import { useReturns } from './TabPane.tsx';
 
 
 type Known = { label: string; kind: string };
@@ -60,6 +61,8 @@ export function ActivityTable({ limit, swapsOnly = false }: { limit?: number; sw
   // Bumped when Settings clears the activity saved in this browser, so the list refreshes without a reload.
   const [clearedAt, setClearedAt] = useState(0);
   useEffect(() => onLocalDataCleared(() => setClearedAt((n) => n + 1)), []);
+  // Bumped each time the user returns to this tab, so new activity (including swaps made on another tab) shows without a reload.
+  const returns = useReturns();
 
   const evmAddr = evm?.address ?? null;
   const svmAddr = svm?.address ?? null;
@@ -67,7 +70,7 @@ export function ActivityTable({ limit, swapsOnly = false }: { limit?: number; sw
   const connected = !!(evmAddr || svmAddr || nearAddr);
 
   // Nothing is shown until a wallet is connected; then only what that wallet made.
-  const local = useMemo(() => forWallets(loadHistory(), [evmAddr, svmAddr, nearAddr]), [evmAddr, svmAddr, nearAddr, clearedAt]);
+  const local = useMemo(() => forWallets(loadHistory(), [evmAddr, svmAddr, nearAddr]), [evmAddr, svmAddr, nearAddr, clearedAt, returns]);
 
   // A saved sign-in only counts while the wallet it belongs to is connected. Each connected wallet syncs on its own sign-in.
   const activeSessions = useMemo(
@@ -129,7 +132,7 @@ export function ActivityTable({ limit, swapsOnly = false }: { limit?: number; sw
       setLoading(false);
     });
     return () => { off = true; };
-  }, [sessionKey]);
+  }, [sessionKey, returns]);
 
   // With `limit` (the short list under the swap form) show just the newest rows. Without it (Activity page) paginate.
   const allRows = useMemo(() => {

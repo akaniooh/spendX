@@ -12,6 +12,7 @@ import { Countdown } from '../components/Countdown.tsx';
 import { ShareLink } from '../components/ShareLink.tsx';
 import { AlertsPrompt } from '../components/AlertsPrompt.tsx';
 import { shareText } from '../lib/share.ts';
+import { useReturns, useTabActive } from '../components/TabPane.tsx';
 
 const linkFor = (slug: string) => `${window.location.origin}/#/pay/${slug}`;
 
@@ -25,7 +26,13 @@ function useMerchantData(token: string, refreshKey: number, onExpired: () => voi
     try { setData(await api.merchantRequests(token)); setErr(null); }
     catch (e: any) { if (e?.status === 401) onExpired(); else setErr(errorMessage(e)); }
   }, [token, onExpired]);
-  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, [load, refreshKey]);
+  const active = useTabActive();
+  useEffect(() => {
+    load();
+    if (!active) return; // a tab kept in the background does not poll
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [load, refreshKey, active]);
   return { data, err };
 }
 
@@ -261,7 +268,8 @@ function SignedIn({ token, address, family, creating, onSignOut }: { token: stri
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => { api.catalog().then((c) => setChains(c.chains)).catch((e) => setLoadErr(errorMessage(e))); }, []);
-  const { data, err } = useMerchantData(token, tick, onSignOut);
+  const returns = useReturns();
+  const { data, err } = useMerchantData(token, tick + returns, onSignOut); // refetches at once when you come back to this tab
   return (
     <div className="stack" style={{ gap: 'var(--s6)' }}>
       <div className="row between">

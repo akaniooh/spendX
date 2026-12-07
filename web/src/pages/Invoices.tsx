@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useReturns, useTabActive } from '../components/TabPane.tsx';
 import { api } from '../lib/api.ts';
 import type { IncentiveInput } from '../lib/api.ts';
 import type { CatalogChain, CatalogToken } from '../lib/types.ts';
@@ -251,7 +252,15 @@ function SignedIn({ token, address, creating, onSignOut, onCreated }: { token: s
     try { setList((await api.merchantInvoices(token)).invoices); setListErr(null); }
     catch (e: any) { if (e?.status === 401) onSignOut(); else setListErr(errorMessage(e)); }
   }, [token, onSignOut]);
-  useEffect(() => { void load(); const t = setInterval(load, 10_000); return () => clearInterval(t); }, [load]);
+  const returns = useReturns();
+  const active = useTabActive();
+  // Refresh at once on coming back to this tab, then every 10 seconds while it is on screen.
+  useEffect(() => {
+    void load();
+    if (!active) return;
+    const t = setInterval(load, 10_000);
+    return () => clearInterval(t);
+  }, [load, returns, active]);
   return (
     <div className="stack" style={{ gap: 'var(--s6)' }}>
       <div className="row between"><p className="text-3 small">Signed in as <span className="mono">{shortAddr(address, 8, 6)}</span></p><button className="link" onClick={onSignOut}>Sign out</button></div>

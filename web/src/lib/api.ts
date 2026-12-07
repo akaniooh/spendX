@@ -55,6 +55,16 @@ export interface AlertStatus { enabled: boolean; email?: string; verified?: bool
 
 export interface IncentiveInput { kind: 'percent_discount' | 'fixed_cashback'; percent?: string; rewardUsd?: string; eligibleAssetId?: string; minContributionUsd?: string; maxBudgetUsd: string; expiresInMinutes?: number }
 
+/** The catalog barely changes: reuse it for a few minutes so pages that open again do not wait on it or flash empty. */
+let catalogCache: { at: number; data: { chains: CatalogChain[] } } | null = null;
+const CATALOG_TTL_MS = 5 * 60_000;
+async function cachedCatalog() {
+  if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.data;
+  const data = await call<{ chains: CatalogChain[] }>('GET', '/api/catalog');
+  catalogCache = { at: Date.now(), data };
+  return data;
+}
+
 export const api = {
   config: () => call<{ assistant: boolean; alerts?: boolean }>('GET', '/api/config'),
   /** Merchant email alerts: the address is confirmed with a code before anything is sent. */
@@ -63,7 +73,7 @@ export const api = {
   alertsVerify: (token: string, code: string) => call<AlertStatus>('POST', '/api/merchant/alerts/verify', { code }, token),
   alertsRemove: (token: string) => call<AlertStatus>('POST', '/api/merchant/alerts/remove', {}, token),
   assistant: (text: string) => call<AssistantResult>('POST', '/api/assistant', { text }),
-  catalog: () => call<{ chains: CatalogChain[] }>('GET', '/api/catalog'),
+  catalog: () => cachedCatalog(),
   /** Hourly prices for the last 7 days by token symbol (symbols only: no address or balance is sent). */
   priceHistory: (symbols: string[]) => call<{ series: Record<string, number[]>; error?: string | null }>('POST', '/api/price-history', { symbols }),
   /** Portfolio Intelligence: market data by network + contract (keys stay on the server). */
