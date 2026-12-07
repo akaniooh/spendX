@@ -1,6 +1,6 @@
 # SpendX
 
-**Know what your Solana wallet can actually spend, then spend it on any chain in one transfer.**
+**Know what your wallet can actually spend, on Solana, EVM chains and NEAR, then spend it on any chain in one transfer.**
 
 SpendX scores every token you hold from 0 to 100 on how practical it is to *spend*, using **CoinGecko API** market and on-chain data
 (pool liquidity, volatility, volume) checked against live routes. Then it lets you act on the answer: pay a merchant or swap, from the token and chain you already hold,
