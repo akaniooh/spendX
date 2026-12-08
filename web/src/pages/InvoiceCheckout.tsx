@@ -165,9 +165,14 @@ export function InvoiceCheckout({ slug }: { slug: string }) {
   return (
     <>
       <BackLink fallback={BACK_FALLBACK} />
-      <section className="page-head">
-        <h1>{inv.title} <span>${inv.progress.totalUsd} invoice</span></h1>
-        {inv.description && <p>{inv.description}</p>}
+      <section className="page-head inv-head">
+        <h1 className="inv-title">{inv.title}</h1>
+        <p className="inv-amount" aria-label={`Invoice total ${inv.progress.totalUsd} ${inv.settlement.symbol}`}>
+          <TokenIcon symbol={inv.settlement.symbol} chain={inv.settlement.blockchain} />
+          <b>{inv.progress.totalUsd}</b>
+          <span className="inv-unit">{inv.settlement.symbol}</span>
+        </p>
+        {inv.description && <p className="inv-desc">{inv.description}</p>}
       </section>
 
       <section className="column inv-col">

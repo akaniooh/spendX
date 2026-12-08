@@ -196,7 +196,7 @@ function InvoiceCard({ inv, token, chains, refresh }: { inv: InvoiceView; token:
   return (
     <div className="m-card inv-card">
       <div className="row between" style={{ alignItems: 'flex-start', gap: 'var(--s3)' }}>
-        <div><strong>{inv.title}</strong><div className="muted small">{inv.settlement.symbol} on {chainLabel(inv.settlement.blockchain)} · created {new Date(inv.createdAt).toLocaleDateString()}</div></div>
+        <div><strong><a className="inv-card-link" href={`#/invoice/${inv.slug}`}>{inv.title}</a></strong><div className="muted small">{inv.settlement.symbol} on {chainLabel(inv.settlement.blockchain)} · created {new Date(inv.createdAt).toLocaleDateString()}</div></div>
         <span className={`badge ${inv.status === 'completed' ? 'ok' : inv.status === 'open' ? '' : 'bad'}`}>{STATUS_LABEL[inv.status]}</span>
       </div>
       <FundingProgress p={inv.progress} />
